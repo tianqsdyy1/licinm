@@ -1,0 +1,7 @@
+# Local build and distribution artifacts
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.suo
