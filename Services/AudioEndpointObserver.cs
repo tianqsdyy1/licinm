@@ -14,8 +14,6 @@ public readonly record struct AudioObservation(
 public sealed class AudioEndpointObserver : IDisposable
 {
     private readonly MMDeviceEnumerator _enumerator = new();
-    private MMDevice? _capture;
-    private string? _captureId;
     private bool _disposed;
 
     public AudioObservation Observe(string? deviceName)
@@ -23,30 +21,14 @@ public sealed class AudioEndpointObserver : IDisposable
         if (_disposed) return default;
         try
         {
-            if (!TryFindLoopback(deviceName, out var captureId, out var muted, out var loopbackActive, out var outputName))
+            if (!TryFindLoopback(deviceName, out var muted, out var loopbackActive, out var outputName, out var outputPeak))
                 return new AudioObservation(false, false, 0, false, false, false, null);
 
-            if (_capture == null || !string.Equals(_captureId, captureId, StringComparison.OrdinalIgnoreCase))
-            {
-                ReleaseCapture();
-                _capture = _enumerator.GetDevice(captureId);
-                _captureId = captureId;
-            }
-
-            var state = _capture.State;
-            var active = state == DeviceState.Active;
-            float peak = 0;
-            if (active)
-            {
-                var value = _capture.AudioMeterInformation.MasterPeakValue;
-                if (float.IsFinite(value)) peak = Math.Clamp(value, 0f, 1f);
-            }
-            return new AudioObservation(true, active, peak, true, loopbackActive, muted, outputName);
+            return new AudioObservation(true, true, outputPeak, true, loopbackActive, muted, outputName);
         }
         catch (Exception ex)
         {
             Log.Write("Audio observation error: " + ex.Message);
-            ReleaseCapture();
             return default;
         }
     }
@@ -60,14 +42,14 @@ public sealed class AudioEndpointObserver : IDisposable
             {
                 using (render)
                 {
-                    if (!TryMatch(render, deviceName, out _, out _, out _)) continue;
+                    if (!TryMatch(render, deviceName, out _, out _)) continue;
                     var sessions = render.AudioSessionManager.Sessions;
                     for (int i = 0; i < sessions.Count; i++)
                     {
                         var session = sessions[i];
                         try
                         {
-                            if (!IsTargetLoopback(session, deviceName, out _, out _)) continue;
+                            if (!IsTargetLoopback(session, deviceName, out _)) continue;
                             session.SimpleAudioVolume.Mute = mute;
                             return true;
                         }
@@ -90,30 +72,32 @@ public sealed class AudioEndpointObserver : IDisposable
         return false;
     }
 
-    private bool TryFindLoopback(string? deviceName, out string captureId, out bool muted, out bool loopbackActive, out string? outputName)
+    private bool TryFindLoopback(string? deviceName, out bool muted, out bool loopbackActive, out string? outputName, out float outputPeak)
     {
-        captureId = "";
         muted = false;
         loopbackActive = false;
         outputName = null;
+        outputPeak = 0;
         foreach (var render in _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
         {
             using (render)
             {
-                if (!TryMatch(render, deviceName, out var id, out var isMuted, out var active)) continue;
-                captureId = id;
+                if (!TryMatch(render, deviceName, out var isMuted, out var active)) continue;
                 muted = isMuted;
                 loopbackActive = active;
                 outputName = render.FriendlyName;
+                // The svchost receiver session and its auxiliary endpoint report a fixed placeholder peak.
+                // The render endpoint's meter follows the samples actually reaching the output device.
+                var value = render.AudioMeterInformation.MasterPeakValue;
+                if (float.IsFinite(value)) outputPeak = Math.Clamp(value, 0f, 1f);
                 return true;
             }
         }
         return false;
     }
 
-    private static bool TryMatch(MMDevice render, string? deviceName, out string captureId, out bool muted, out bool active)
+    private static bool TryMatch(MMDevice render, string? deviceName, out bool muted, out bool active)
     {
-        captureId = "";
         muted = false;
         active = false;
         try
@@ -124,10 +108,9 @@ public sealed class AudioEndpointObserver : IDisposable
                 var session = sessions[i];
                 try
                 {
-                    if (!IsTargetLoopback(session, deviceName, out var id, out var volume)) continue;
+                    if (!IsTargetLoopback(session, deviceName, out var volume)) continue;
                     muted = volume.Mute;
                     active = session.State.ToString().Equals("AudioSessionStateActive", StringComparison.OrdinalIgnoreCase);
-                    captureId = id;
                     return true;
                 }
                 catch
@@ -147,9 +130,8 @@ public sealed class AudioEndpointObserver : IDisposable
         return false;
     }
 
-    private static bool IsTargetLoopback(AudioSessionControl session, string? deviceName, out string captureId, out SimpleAudioVolume volume)
+    private static bool IsTargetLoopback(AudioSessionControl session, string? deviceName, out SimpleAudioVolume volume)
     {
-        captureId = "";
         volume = null!;
         string identifier;
         string displayName;
@@ -174,29 +156,14 @@ public sealed class AudioEndpointObserver : IDisposable
         var guid = tail[..(end + 1)];
         if (guid.Equals("{00000000-0000-0000-0000-000000000000}", StringComparison.OrdinalIgnoreCase)) return false;
 
-        captureId = "{0.0.1.00000000}." + guid.ToLowerInvariant();
         volume = session.SimpleAudioVolume;
         return true;
-    }
-
-    public void ReleaseActiveResources()
-    {
-        if (_disposed) return;
-        ReleaseCapture();
-    }
-
-    private void ReleaseCapture()
-    {
-        try { _capture?.Dispose(); } catch { }
-        _capture = null;
-        _captureId = null;
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        ReleaseCapture();
         try { _enumerator.Dispose(); } catch { }
     }
 }

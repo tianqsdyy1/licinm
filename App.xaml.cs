@@ -200,7 +200,7 @@ public partial class App : System.Windows.Application
         }
         if (status.State == LinkState.NeedsAttention)
         {
-            string title = status.LoopbackMuted ? "电脑端的 licinm 被静音了" : "licinm 在等你听一眼";
+            string title = status.LoopbackMuted ? "电脑端的 licinm 被静音了" : "连上了，但耳机里还没有声音";
             _tray?.ShowNotice(title, status.Detail);
         }
         else if (status.State == LinkState.Cooldown)

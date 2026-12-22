@@ -570,8 +570,8 @@ public partial class MainWindow : Window
                     await _service.RepairSilenceAsync();
                     break;
                 case LinkState.NeedsAttention when !_status.LoopbackMuted:
-                    Log.Write("User requested silence repair after attention state.");
-                    await _service.RepairSilenceAsync();
+                    Log.Write("User requested a reconnect after the output stayed silent.");
+                    await _service.ReconnectNowAsync("用户点击重新连接以恢复实际输出");
                     break;
                 case LinkState.Reconnecting:
                     Log.Write("User requested immediate reconnect.");
@@ -756,7 +756,7 @@ public partial class MainWindow : Window
                 break;
             case LinkState.NeedsAttention:
                 title = string.IsNullOrWhiteSpace(s.OutputName) ? "电脑当前的输出设备" : s.OutputName!;
-                caption = "还没有声音到达这台设备。可以试试「修复无声」，或交还后重新接管。";
+                caption = "通道显示已打开，实际输出却一直是静音。\n手机可能已暂停播放，或仍在使用扬声器。";
                 warning = true;
                 break;
             case LinkState.WaitingForSound:
@@ -867,8 +867,8 @@ public partial class MainWindow : Window
                     enabled = true;
                     break;
                 case LinkState.NeedsAttention when !s.LoopbackMuted:
-                    label = "修复无声";
-                    iconKey = "IconSparkle";
+                    label = "重新连接";
+                    iconKey = "IconRefresh";
                     enabled = true;
                     break;
                 case LinkState.NeedsAttention:

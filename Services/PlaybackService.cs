@@ -11,6 +11,7 @@ public sealed class PlaybackService : IDisposable
 {
     private const int MaxRecoveryAttempts = 6;
     private const int MaxSilenceRepairs = 2;
+    private const double PostAudioSilenceSeconds = 20.0;
     private const float AudibleThreshold = 0.0004f;
     private const double ClosedDebounceSeconds = 1.2;
     private const double StableSessionSeconds = 60;
@@ -655,10 +656,16 @@ public sealed class PlaybackService : IDisposable
             if (!_hadAudio)
             {
                 _hadAudio = true;
-                Log.Write($"First audio arrived after {(now - _openedAt.Value).TotalSeconds:F2}s, peak={_peak:F4}.");
+                Log.Write($"Actual output detected after {(now - _openedAt.Value).TotalSeconds:F2}s, peak={_peak:F4}.");
             }
+            else if (_silenceRepairCount > 0 || _lastRepairAttemptAt.HasValue)
+            {
+                Log.Write($"Actual output resumed after a silent period, peak={_peak:F4}.");
+            }
+            _silenceRepairCount = 0;
+            _lastRepairAttemptAt = null;
             string output = string.IsNullOrWhiteSpace(_outputName) ? "电脑当前的默认播放设备" : _outputName!;
-            SetState(LinkState.Playing, "声音正在流过", $"手机的声音正送往「{output}」。");
+            SetState(LinkState.Playing, "声音正在流过", $"「{output}」正在输出声音。");
             Publish();
             return;
         }
@@ -677,21 +684,30 @@ public sealed class PlaybackService : IDisposable
                 SetState(LinkState.WaitingForSound, "已接通，等待声音", "音频通道已经打开。在手机上播放声音，licinm 会把声音送到电脑。");
         }
 
-        // A paused phone can keep the loopback session active, so silence after audio has arrived
-        // is treated as a pause. Only nudge a brand-new connection that never produced sound;
-        // stay in the waiting state if it is simply idle.
-        if (!_hadAudio && AutoRepairSilence && _silenceRepairCount < MaxSilenceRepairs
+        // A phone routed to its own speaker can leave the receiver open with no output at all.
+        // Nudge a new channel sooner; after real playback started, allow a longer pause before
+        // checking whether sound is still reaching this computer.
+        if (AutoRepairSilence && _silenceRepairCount < MaxSilenceRepairs
             && observation.EndpointActive && observation.LoopbackActive)
         {
-            var silenceBase = _openedAt.Value;
+            var silenceBase = _hadAudio && _lastAudibleAt.HasValue ? _lastAudibleAt.Value : _openedAt.Value;
             if (_lastRepairAttemptAt.HasValue && _lastRepairAttemptAt.Value > silenceBase) silenceBase = _lastRepairAttemptAt.Value;
             double silentFor = (now - silenceBase).TotalSeconds;
-            if (silentFor >= 6.0)
+            double waitBeforeWake = _hadAudio && _silenceRepairCount == 0 ? PostAudioSilenceSeconds : 6.0;
+            if (silentFor >= waitBeforeWake)
             {
-                Log.Write($"New connection is active but has not produced audio for {silentFor:F1}s; wake-up #{_silenceRepairCount + 1}.");
+                Log.Write($"Receiver is active but has produced no actual output for {silentFor:F1}s; wake-up #{_silenceRepairCount + 1}.");
                 _ = ToggleMuteRepairAsync(_epoch, true);
                 return;
             }
+        }
+
+        if (AutoRepairSilence && _silenceRepairCount >= MaxSilenceRepairs
+            && observation.EndpointActive && observation.LoopbackActive && _lastRepairAttemptAt.HasValue
+            && (now - _lastRepairAttemptAt.Value).TotalSeconds >= 3.0)
+        {
+            SetState(LinkState.NeedsAttention, "蓝牙连着，但耳机里还没有声音", "Windows 报告接收通道已打开，实际输出却一直静音。手机可能已暂停播放，或仍在使用自己的扬声器。若手机正在播放，请把声音切回蓝牙；仍未恢复再点「重新连接」。");
+            return;
         }
         Publish();
     }
@@ -722,6 +738,11 @@ public sealed class PlaybackService : IDisposable
         if (!_audio.TrySetLoopbackMute(_targetName, true))
         {
             Log.Write("Silence repair could not reach the A2DP loopback session.");
+            if (automatic)
+            {
+                _lastRepairAttemptAt = DateTime.UtcNow;
+                _silenceRepairCount = MaxSilenceRepairs;
+            }
             return false;
         }
         _weMuted = true;
@@ -797,7 +818,6 @@ public sealed class PlaybackService : IDisposable
 
     private void ResetObservation()
     {
-        _audio.ReleaseActiveResources();
         _openedAt = null;
         _lastAudibleAt = null;
         _closedDetectedAt = null;
