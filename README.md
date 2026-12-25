@@ -24,11 +24,14 @@
 - **随电脑启动**：写入当前用户的 Windows 启动项，以安静驻留托盘方式启动；默认关闭，可在界面随时关闭。
 - **单实例**：再次运行会唤出已在运行的 licinm，不会开第二个接管实例。
 - **自适应窗口**：宽屏保留左侧栏；窗口缩窄或贴靠成窄栏时，设备选择移到顶部，主要操作保持可见，信息卡片自动纵向排列。最小可缩到 380 DIP 宽，紧凑模式可纵向滚动。
+- **轻量界面**：v1.1.0 起界面改用 WinForms 与 GDI+ 自绘，不再加载 WPF 界面或 NAudio 音频库。发布包仍是完整的 .NET Windows Desktop 自包含运行时，因此包内会带有运行时自带的库，不等于只包含 WinForms。波形画笔复用，播放时只重绘波形区域；窗口隐藏或最小化后停止动画刷新。启动和运行期间会定时回收未使用的物理内存工作集（启动后的约 5 秒内每 150 ms 一次，之后每 3 秒一次），已提交的私有内存不做强制截断。当前电脑实测：最终自包含发布版从启动起 45 秒（每 20 ms 采样，共 1201 份样本）峰值工作集 40.11 MiB、私有内存 33.73 MiB；随后连续 120 秒（每 100 ms 采样，共 1041 份样本）包含真实蓝牙播放、亲手交还与再次接管，峰值工作集 40.91 MiB、私有内存 37.89 MiB，两项指标都没有样本达到 50 MiB。同一最终进程随后在持续真实播放中又做了 180 秒扩展采样（每 250 ms 采样，共 677 份样本），峰值工作集 21.91 MiB、私有内存 43.18 MiB，仍没有样本达到 50 MiB；私有内存会随托管垃圾回收呈锯齿波动。隐藏到托盘后窗口句柄释放、音频保持连接，唤回后界面恢复正常。这是普通桌面会话的实测结果，不是硬性内存上限，也不保证在其他设备或系统上数值相同。
 - **空闲省资源**：连续动画只用于接管、播放或修复等活跃状态；空闲、交还或隐藏到托盘后停止界面动画刷新，交还后还会停止 200 ms 音频电平采样并释放缓存的回环设备对象，随后续接管重新创建。
 
 ## 验证范围
 
 已在当前电脑与真实蓝牙手机「雨转晴」上验证：实际收到手机音频，电平与波形随播放变化，经系统扬声器（实测输出为 BH900 PRO）播放；接管、交还、不采集麦克风（本应用仅观察回环电平）、波形和文案状态均经过实机检查。优化版的自包含 Release 重新验证了启动、隐藏到托盘、唤醒窗口、实际播放、交还与再次接管；兼容布局在 380–1100 DIP 的多个窗口宽度下检查过空闲、已接通和播放状态；托盘图标、EXE 图标、启动项写入/删除和权限受限时的提示另行检查。自动静音唤醒的实机验证来自早期版本，后续版本保留了该机制；没有把它声称为对所有蓝牙驱动的通用修复。
+
+**v1.1.0 轻量版的最终发布包复测**：从 `dist` 中的最终自包含文件启动，真实手机「雨转晴」自动接通，电脑实际收到音频（日志峰值 0.1129），界面显示「正在播放」、实时 -23.1 dBFS 与输出设备「扬声器 (BH900 PRO)」。点击「交还手机声音」后界面显示「已暂停自动接管」，约 59 秒内没有自动重连；再次明确点击后锁被清除，连接重新打开并再次收到真实音频（新日志峰值 0.0065）。冷启动和运行中的内存数字及采样方法见上方「轻量界面」。界面已改为 WinForms 自绘，自动静音修复和亲手交还锁沿用已在 v1.0.4、v1.0.3 实机验证的规则。
 
 ![licinm 亲手交还后暂停自动接管](docs/screenshots/manual-handback.png)
 
@@ -42,7 +45,7 @@
 
 - 正式发布包（v1.0.1 起）的 EXE、DLL 不含 `Low Mandatory Level` 完整性标签，正常解压后以普通用户权限运行，可以注册托盘图标、写入当前用户的启动项，并把日志和设置保存到本机应用数据目录。
 - 如果 Windows 以**低完整性（受限权限）**启动程序，低权限进程不能写回正常的用户注册表，也不能把图标注册到资源管理器托盘。v1.0.1 对这种情况不再静默消失：关闭窗口会改为最小化到任务栏，并说明原因；开机启动也会明确提示权限受限。
-- 若从旧版升级，请先退出旧程序，再完整解压当前 v1.0.4 发布包。不要只复制新的 EXE 去覆盖旧文件，也不要保留旧文件夹的继承标签。可在 PowerShell 里检查 `icacls .\licinm.exe`：正常输出不应出现 `Mandatory Label\Low Mandatory Level`。
+- 若从旧版升级，请先退出旧程序，再完整解压当前 v1.1.0 发布包。不要只复制新的 EXE 去覆盖旧文件，也不要保留旧文件夹的继承标签。可在 PowerShell 里检查 `icacls .\licinm.exe`：正常输出不应出现 `Mandatory Label\Low Mandatory Level`。
 
 ## 本机数据
 
@@ -50,16 +53,16 @@
 
 ## 源码与构建
 
-- 技术栈：C#、WPF、Windows App SDK/WinRT 投影、NAudio 2.2.1（WASAPI 回环电平观察）。目标框架 `net8.0-windows10.0.19041.0`，`win-x64`。
-- 主要代码：`Services/PlaybackService.cs`（设备、音频连接、恢复与电平状态）、`Services/AudioEndpointObserver.cs`（只读端点与回环会话观察）、`MainWindow.xaml(.cs)`、`Controls/AudioVisuals.cs`（自绘波形、电平与动画）、`App.xaml.cs`、`Services/TrayIcon.cs`、`Services/StartupRegistration.cs`。
+- 技术栈：C#、WinForms、GDI+ 自绘控件、Windows 蓝牙 `AudioPlaybackConnection`（WinRT 投影）与原始 COM 音频端点观察，无第三方 NuGet 包。目标框架 `net8.0-windows10.0.19041.0`，`win-x64`。源码中的解释性注释和本说明均使用中文。
+- 主要代码：`Services/PlaybackService.cs`（设备、音频连接、恢复与电平状态）、`Services/AudioEndpointObserver.cs`（只读端点与音频表观察）、`MainWindow.cs`（界面布局与绘制）、`Controls/SoftButton.cs`、`Controls/SoftToggle.cs`、`Controls/DevicePicker.cs`、`App.xaml.cs`、`Services/WorkingSetTrim.cs`、`Services/TrayIcon.cs`、`Services/StartupRegistration.cs`。
 
 ```powershell
-# 需要普通（非低完整性）的 .NET 8 SDK 环境；从 NuGet 还原依赖。
+# 需要普通（非低完整性）的 .NET 8 SDK 环境；项目不引用第三方包。
 # 输出目录应位于正常权限的普通文件夹，不要直接输出到受限工作区或 dist。
 dotnet publish licinm.csproj -c Release -r win-x64 --self-contained true -o C:\licinm-publish
 C:\licinm-publish\licinm.exe
 ```
 
-仓库中的 [Self-contained 发布包](dist/licinm-1.0.4-win-x64.zip) 可直接运行，无需 SDK。`bin/`、`obj/` 是构建产物，不是源码。
+仓库只保存源码和文档，不包含 `dist/` 下的二进制。自包含发布包由上述命令在本地生成，可直接运行，无需安装 .NET 运行时；`bin/`、`obj/` 和 `dist/` 都是构建产物，不是源码。
 
 发布注意：本项目所在的 `F:\DSwork` 工作区继承了低完整性标签，直接发布到其中的文件也会带上 `Low Mandatory Level`，从资源管理器启动后会变成受限进程。本次修复的构建在低标签工作区内完成编译和暂存，再用普通权限的 PowerShell 把产物移动到磁盘根目录下的普通临时目录后组装 ZIP，最后移入 `dist`；这样移动后的文件保留普通完整性，不会继承 `dist` 父目录的低标签。发布前应逐个用 `icacls` 检查最终目录和 ZIP，确保不再出现 `Low Mandatory Level`。

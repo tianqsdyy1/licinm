@@ -1,17 +1,30 @@
-using System.Windows;
-using System.Windows.Threading;
+using System.Threading;
+using System.Windows.Forms;
 using licinm.Models;
 using licinm.Services;
 using LinkState = licinm.Models.LinkState;
 
 namespace licinm;
 
-public partial class App : System.Windows.Application
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        using var startupTrim = WorkingSetTrim.BeginStartupGuard();
+        ApplicationConfiguration.Initialize();
+        using var context = new LicinmContext(args);
+        if (context.ShouldRun) Application.Run(context);
+    }
+}
+
+public sealed class LicinmContext : ApplicationContext
 {
     private const string InstanceMutexName = @"Local\licinm.AudioBridge.SingleInstance.v1";
     private const string ShowEventName = @"Local\licinm.AudioBridge.Show.v1";
 
-    private Dispatcher _dispatcher = null!;
+    private readonly Control _uiAnchor;
+    private readonly SynchronizationContext _uiContext;
     private PlaybackService? _service;
     private AppSettings _settings = new();
     private MainWindow? _window;
@@ -23,10 +36,15 @@ public partial class App : System.Windows.Application
     private bool _exiting;
     private LinkState? _lastNotifiedState;
 
-    protected override async void OnStartup(StartupEventArgs e)
+    public bool ShouldRun { get; }
+
+    public LicinmContext(string[] args)
     {
-        base.OnStartup(e);
-        bool startHidden = e.Args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+        bool startHidden = args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+        _uiAnchor = new Control();
+        _ = _uiAnchor.Handle;
+        _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(_uiContext);
         try
         {
             _instanceMutex = new Mutex(true, InstanceMutexName, out bool createdNew);
@@ -35,7 +53,6 @@ public partial class App : System.Windows.Application
                 SignalExistingInstance();
                 _instanceMutex.Dispose();
                 _instanceMutex = null;
-                Shutdown();
                 return;
             }
             _ownsMutex = true;
@@ -49,44 +66,95 @@ public partial class App : System.Windows.Application
 
         try
         {
-            _dispatcher = Dispatcher;
-            ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            DispatcherUnhandledException += OnDispatcherUnhandledException;
-            AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Write("Unhandled domain exception: " + args.ExceptionObject);
-            TaskScheduler.UnobservedTaskException += (_, args) => { Log.Write("Unobserved task exception: " + args.Exception); args.SetObserved(); };
-
+            Application.ThreadException += OnThreadException;
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("Unhandled domain exception: " + e.ExceptionObject);
+            TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("Unobserved task exception: " + e.Exception); e.SetObserved(); };
             _settings = SettingsStore.Load();
-            _service = new PlaybackService(_dispatcher) { AutoRepairSilence = _settings.AutoRepairSilence };
+            _service = new PlaybackService(_uiContext) { AutoRepairSilence = _settings.AutoRepairSilence };
             _window = new MainWindow(_service, _settings);
             _tray = new TrayIcon();
-
             _window.HideToTrayRequested += OnHideToTrayNotice;
             _window.ExitRequested += BeginExit;
             _service.StatusChanged += OnPlaybackStatusChanged;
             _service.DevicesChanged += OnPlaybackDevicesChanged;
-
-            _tray.ShowRequested += () => _dispatcher.BeginInvoke(ShowMainWindow);
-            _tray.ToggleRequested += () => _dispatcher.BeginInvoke(async () => await ToggleFromTrayAsync());
-            _tray.LogRequested += () => _dispatcher.BeginInvoke(OpenLogsFromTray);
-            _tray.ExitRequested += () => _dispatcher.BeginInvoke(BeginExit);
-
+            _tray.ShowRequested += () => PostToUi(ShowMainWindow);
+            _tray.ToggleRequested += () => PostToUi(() => _ = ToggleFromTrayAsync());
+            _tray.LogRequested += () => PostToUi(OpenLogsFromTray);
+            _tray.ExitRequested += () => PostToUi(BeginExit);
+            ShouldRun = true;
             Log.Write(startHidden ? "Started quietly in the tray." : "Started with the main window.");
             UpdateTrayState(_service.Current);
+            _ = InitializeAsync(startHidden);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Fatal startup error: " + ex);
+            MessageBox.Show("licinm 没有成功启动。\n\n" + ex.Message + "\n\n运行日志：" + Log.FilePath, "licinm", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            BeginExit();
+        }
+    }
+
+    private async Task InitializeAsync(bool startHidden)
+    {
+        try
+        {
+            if (_window == null) return;
             if (startHidden)
             {
                 await _window.EnsureInitializedAsync();
             }
             else
             {
-                _window.Show();
-                _window.Activate();
+                ShowMainWindow();
             }
+            _ = MaintainFootprintAsync();
         }
         catch (Exception ex)
         {
             Log.Write("Fatal startup error: " + ex);
-            System.Windows.MessageBox.Show("licinm 没有成功启动。\n\n" + ex.Message + "\n\n运行日志：" + Log.FilePath, "licinm", MessageBoxButton.OK, MessageBoxImage.Error);
             BeginExit();
+        }
+    }
+
+    private async Task MaintainFootprintAsync()
+    {
+        try
+        {
+            await Task.Yield();
+            while (!_exiting)
+            {
+                bool trimmed = WorkingSetTrim.TrimNow();
+                if (!_footprintLogged)
+                {
+                    _footprintLogged = true;
+                    Log.Write(trimmed ? "Working-set maintenance active." : "Working-set maintenance unavailable.");
+                }
+                await Task.Delay(3000);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Working-set maintenance stopped: " + ex.Message);
+        }
+    }
+
+    private bool _footprintLogged;
+
+    private void PostToUi(Action action)
+    {
+        if (_exiting) return;
+        try
+        {
+            _uiContext.Post(_ =>
+            {
+                if (_exiting) return;
+                try { action(); }
+                catch (Exception ex) { HandleUiException(ex); }
+            }, null);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("UI dispatch failed: " + ex.Message);
         }
     }
 
@@ -114,23 +182,14 @@ public partial class App : System.Windows.Application
 
     private void OnShowSignal(object? state, bool timedOut)
     {
-        if (timedOut || _exiting) return;
-        try
-        {
-            _dispatcher.BeginInvoke(ShowMainWindow);
-        }
-        catch (Exception ex)
-        {
-            Log.Write("Show signal failed: " + ex.Message);
-        }
+        if (timedOut) return;
+        PostToUi(ShowMainWindow);
     }
 
     private void ShowMainWindow()
     {
         if (_exiting || _window == null) return;
-        if (!_window.IsVisible) _window.Show();
-        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
-        _window.Activate();
+        _window.ShowMainWindow();
     }
 
     private async Task ToggleFromTrayAsync()
@@ -180,20 +239,20 @@ public partial class App : System.Windows.Application
     private void OnPlaybackDevicesChanged()
     {
         if (_exiting || _service == null) return;
-        _dispatcher.BeginInvoke(() => UpdateTrayState(_service.Current));
+        var status = _service.Current;
+        PostToUi(() => UpdateTrayState(status));
     }
 
     private void OnPlaybackStatusChanged(LinkStatus status)
     {
-        if (_dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished) return;
-        _dispatcher.BeginInvoke(() => HandlePlaybackStatus(status));
+        if (_exiting) return;
+        PostToUi(() => HandlePlaybackStatus(status));
     }
 
     private void HandlePlaybackStatus(LinkStatus status)
     {
-        if (_exiting) return;
         UpdateTrayState(status);
-        if (_window == null || _window.IsVisible || _lastNotifiedState == status.State)
+        if (_window == null || _window.Visible || _lastNotifiedState == status.State)
         {
             _lastNotifiedState = status.State;
             return;
@@ -213,27 +272,25 @@ public partial class App : System.Windows.Application
     private void UpdateTrayState(LinkStatus status)
     {
         if (_tray == null || _service == null) return;
-        bool available = _service.Engaged || _service.Devices.Count > 0 || _service.Current.Engaged;
+        bool available = _service.Engaged || _service.Devices.Count > 0 || status.Engaged;
         _tray.UpdateStatus(status, available, _service.ManualHandbackLocked);
     }
 
-    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    private void HandleUiException(Exception ex)
     {
-        Log.Write("Unhandled UI exception: " + e.Exception);
-        e.Handled = true;
+        Log.Write("Unhandled UI exception: " + ex);
         if (_exiting) return;
         try
         {
             ShowMainWindow();
-            System.Windows.MessageBox.Show(_window, "刚才遇到了一点意外，但 licinm 仍会尽量保持运行。\n\n已记录详细信息到运行日志。", "licinm", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(_window!, "刚才遇到了一点意外，但 licinm 仍会尽量保持运行。\n\n已记录详细信息到运行日志。", "licinm", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch
-        {
-            // Keep the dispatcher alive even if the recovery UI itself fails.
-        }
+        catch { }
     }
 
-    private async void BeginExit()
+    private void OnThreadException(object sender, ThreadExceptionEventArgs e) => HandleUiException(e.Exception);
+
+    private void BeginExit()
     {
         if (_exiting) return;
         _exiting = true;
@@ -273,7 +330,16 @@ public partial class App : System.Windows.Application
         _instanceMutex = null;
         _ownsMutex = false;
         Log.Write("licinm stopped.");
-        await Task.Yield();
-        Shutdown();
+        ExitThread();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            try { _window?.Dispose(); } catch { }
+            try { _uiAnchor.Dispose(); } catch { }
+        }
+        base.Dispose(disposing);
     }
 }

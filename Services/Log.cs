@@ -28,7 +28,7 @@ public static class Log
         }
         catch
         {
-            // Diagnostics must never take the audio receiver down.
+            // 诊断日志出错绝不能拖垮音频接收。
         }
     }
 

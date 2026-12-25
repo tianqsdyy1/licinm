@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
-    <UseWPF>true</UseWPF>
+    <UseWPF>false</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,8 +11,8 @@
     <RootNamespace>licinm</RootNamespace>
     <ApplicationIcon>Assets\licinm.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.4</Version>
-    <FileVersion>1.0.4.0</FileVersion>
+    <Version>1.1.0</Version>
+    <FileVersion>1.1.0.0</FileVersion>
     <Product>licinm</Product>
     <Description>把手机的声音，稳稳接到电脑上。</Description>
     <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
@@ -20,11 +20,4 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="NAudio" Version="2.2.1" />
-  </ItemGroup>
-  <ItemGroup>
-    <Resource Include="Assets\licinm.ico" />
-    <Resource Include="Assets\licinm-launcher.png" />
-  </ItemGroup>
 </Project>

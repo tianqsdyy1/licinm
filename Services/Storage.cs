@@ -23,7 +23,7 @@ internal static class Storage
             }
             catch
             {
-                // Try the next location; a locked-down profile should not silence diagnostics or discard preferences.
+                // 继续尝试下一个位置；用户配置文件受限时，不应静默丢失诊断日志或偏好设置。
             }
         }
         return fallback;

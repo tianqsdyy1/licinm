@@ -47,8 +47,8 @@ internal sealed class ReturnWatchPolicy
 
     public void Disarm() => _armed = false;
 
-    // A deliberate return needs a quiet gap before the new input. Continuous input
-    // means the user is still at the computer, not coming back to it.
+    // 判定用户主动返回前，需要先空闲一段时间，再出现新的输入。
+    // 持续不断的输入说明用户一直坐在电脑前，并不是刚刚返回。
     public bool Observe(UserActivitySnapshot snapshot)
     {
         if (!_armed) return false;

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
-using System.Windows.Threading;
+using System.Threading;
+using Timer = System.Windows.Forms.Timer;
 using licinm.Models;
 using Windows.Devices.Enumeration;
 using Windows.Media.Audio;
@@ -18,12 +19,12 @@ public sealed class PlaybackService : IDisposable
     private const int MuteRepairMilliseconds = 650;
     private static readonly int[] RetryDelaysSeconds = [2, 4, 8, 15, 30, 45];
 
-    private readonly Dispatcher _dispatcher;
+    private readonly SynchronizationContext _uiContext;
     private readonly AudioEndpointObserver _audio = new();
-    private readonly DispatcherTimer _tickTimer;
-    private readonly DispatcherTimer _retryTimer;
-    private readonly DispatcherTimer _watcherTimer;
-    private readonly DispatcherTimer _returnTimer;
+    private readonly Timer _tickTimer;
+    private readonly Timer _retryTimer;
+    private readonly Timer _watcherTimer;
+    private readonly Timer _returnTimer;
     private readonly ReturnWatchPolicy _returnWatch = new();
     private readonly Dictionary<string, DeviceItem> _deviceMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<DeviceItem> _devices = [];
@@ -59,16 +60,16 @@ public sealed class PlaybackService : IDisposable
     private int _shortSessionCloses;
     private int _silenceRepairCount;
 
-    public PlaybackService(Dispatcher dispatcher)
+    public PlaybackService(SynchronizationContext uiContext)
     {
-        _dispatcher = dispatcher;
-        _tickTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
+        _uiContext = uiContext;
+        _tickTimer = new Timer { Interval = 200 };
         _tickTimer.Tick += OnTick;
-        _retryTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+        _retryTimer = new Timer();
         _retryTimer.Tick += OnRetryTick;
-        _watcherTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher) { Interval = TimeSpan.FromSeconds(2) };
+        _watcherTimer = new Timer { Interval = 2000 };
         _watcherTimer.Tick += OnWatcherRestartTick;
-        _returnTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        _returnTimer = new Timer { Interval = 1000 };
         _returnTimer.Tick += OnReturnWatchTick;
         Current = new LinkStatus(_state, _headline, _detail, 0, false, false, false, null, DateTimeOffset.Now);
         StartWatcher();
@@ -224,10 +225,15 @@ public sealed class PlaybackService : IDisposable
 
     private void Enqueue(Action action)
     {
-        if (_disposed || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished) return;
+        if (_disposed) return;
         try
         {
-            _dispatcher.InvokeAsync(action);
+            _uiContext.Post(state =>
+            {
+                if (_disposed) return;
+                try { ((Action)state!).Invoke(); }
+                catch (Exception ex) { Log.Write("UI dispatch failed: " + ex.Message); }
+            }, action);
         }
         catch (Exception ex)
         {
@@ -415,7 +421,7 @@ public sealed class PlaybackService : IDisposable
         int delay = RetryDelaysSeconds[Math.Clamp(_consecutiveRecoveryFailures - 1, 0, RetryDelaysSeconds.Length - 1)];
         _retryAt = DateTime.UtcNow.AddSeconds(delay);
         _retryTimer.Stop();
-        _retryTimer.Interval = TimeSpan.FromSeconds(delay);
+        _retryTimer.Interval = delay * 1000;
         _retryTimer.Start();
         SetState(LinkState.Reconnecting, "暂时没有接通手机", $"{friendlyMessage} 约 {delay} 秒后自动再试（{_consecutiveRecoveryFailures}/{MaxRecoveryAttempts}）。");
     }
@@ -449,7 +455,7 @@ public sealed class PlaybackService : IDisposable
         int delay = RetryDelaysSeconds[Math.Clamp(_consecutiveRecoveryFailures - 1, 0, RetryDelaysSeconds.Length - 1)];
         _retryAt = now.AddSeconds(delay);
         _retryTimer.Stop();
-        _retryTimer.Interval = TimeSpan.FromSeconds(delay);
+        _retryTimer.Interval = delay * 1000;
         _retryTimer.Start();
         SetState(LinkState.Reconnecting, headline, $"连接断开了，约 {delay} 秒后会自动再试（{_consecutiveRecoveryFailures}/{MaxRecoveryAttempts}）。如果正在离开电脑，不用管：达到上限后 licinm 会主动停手。");
     }
@@ -684,9 +690,9 @@ public sealed class PlaybackService : IDisposable
                 SetState(LinkState.WaitingForSound, "已接通，等待声音", "音频通道已经打开。在手机上播放声音，licinm 会把声音送到电脑。");
         }
 
-        // A phone routed to its own speaker can leave the receiver open with no output at all.
-        // Nudge a new channel sooner; after real playback started, allow a longer pause before
-        // checking whether sound is still reaching this computer.
+        // 手机改用自身扬声器时，接收通道仍可能保持打开，却完全没有输出。
+        // 尚未收到声音时较快尝试唤醒通道；已经实际播放过后，则多等一会儿，
+        // 再检查声音是否还在送往这台电脑。
         if (AutoRepairSilence && _silenceRepairCount < MaxSilenceRepairs
             && observation.EndpointActive && observation.LoopbackActive)
         {
