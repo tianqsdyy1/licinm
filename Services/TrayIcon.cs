@@ -41,8 +41,6 @@ public sealed class TrayIcon : IDisposable
         _toggleItem.Click += (_, _) => ToggleRequested?.Invoke();
         var logItem = new ToolStripMenuItem("打开运行日志");
         logItem.Click += (_, _) => LogRequested?.Invoke();
-        var uninstallItem = new ToolStripMenuItem("卸载 licinm…");
-        uninstallItem.Click += (_, _) => UninstallRequested?.Invoke();
         var exitItem = new ToolStripMenuItem("退出 licinm");
         exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
@@ -51,7 +49,6 @@ public sealed class TrayIcon : IDisposable
         _menu.Items.Add(_toggleItem);
         _menu.Items.Add(logItem);
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(uninstallItem);
         _menu.Items.Add(exitItem);
 
         _notifyIcon = new NotifyIcon
@@ -62,14 +59,11 @@ public sealed class TrayIcon : IDisposable
             Visible = true
         };
         _notifyIcon.DoubleClick += (_, _) => ShowRequested?.Invoke();
-        _notifyIcon.BalloonTipClicked += (_, _) => ShowRequested?.Invoke();
-        _notifyIcon.BalloonTipClosed += (_, _) => { };
     }
 
     public event Action? ShowRequested;
     public event Action? ToggleRequested;
     public event Action? LogRequested;
-    public event Action? UninstallRequested;
     public event Action? ExitRequested;
 
     public void UpdateStatus(LinkStatus status, bool canTakeOver, bool manualHandbackLocked)
@@ -80,19 +74,6 @@ public sealed class TrayIcon : IDisposable
         string tip = manualHandbackLocked && !status.Engaged ? "licinm · 已交还 · 等你再次接管" : "licinm · " + status.Headline;
         if (tip.Length > 62) tip = tip[..61] + "…";
         _notifyIcon.Text = tip;
-    }
-
-    public void ShowNotice(string title, string text)
-    {
-        if (_disposed) return;
-        try
-        {
-            _notifyIcon.ShowBalloonTip(2600, title, text, ToolTipIcon.Info);
-        }
-        catch (Exception ex)
-        {
-            Log.Write("Tray notice failed: " + ex.Message);
-        }
     }
 
     public void Dispose()

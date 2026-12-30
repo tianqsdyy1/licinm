@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace licinm.Controls;
 
@@ -106,28 +107,56 @@ public sealed class SoftButton : Button
 
     private const float ISGN = 0.5f;
 
+    private const int RefreshMarkWidth = 18;
+    private const int RefreshMarkHeight = 19;
+    private static readonly Lazy<Bitmap> RefreshMark = new(CreateRefreshMark);
+
     /// <summary>
-    /// 刷新图标用矢量笔画和实心箭头直接绘制，保持圆环居中、箭头贴合圆环，避免低分辨率位图采样显得偏斜。
+    /// 按参考图逐像素提取的灰阶覆盖度做成透明蒙版，保留左上折角箭头与圆环的原始轮廓；
+    /// 绘制时只着色、不重画几何形状，并始终保持参考图的宽高比例。
     /// </summary>
+    private static Bitmap CreateRefreshMark()
+    {
+        const string coverage =
+            "00360000000000000000000000000000000069FF690000002C5F8074532A00000000000080FF800042BDFFFFFFFFFFFFAD380000000080FF8078FBFFEEAF747DA5EEFFFB7700000080FF82FBFB8B0D000000001780FBFF78000080FFDEDFD8BD8000000000000059FBFF3B0069FFFFFFFFFFDF0000000000000080FFB600003F46464646200000000000000020F8FB20000000000000000000000000000000AFFF554DEE4D00000000000000000000000092FF7B71FF8E00000000000000000000000087FF7859FFB6000000000000000000000000BDFF551DFFF220000000000000000000001DF8FB1D00AFFF9E000000000000000000009EFFAF000031F8FF71000000000000000066FFF82C00000066FFFF992A00000000209EFFFF66000000000066F8FFFFBA8B92B6FBFFF8630000000000000031A2F8FFFFFFFFF49E2A00000000000000000000134A63634613000000000000";
+        var mask = new Bitmap(RefreshMarkWidth, RefreshMarkHeight, PixelFormat.Format32bppArgb);
+        for (int i = 0; i < RefreshMarkWidth * RefreshMarkHeight; i++)
+        {
+            int alpha = Convert.ToInt32(coverage.Substring(i * 2, 2), 16);
+            mask.SetPixel(i % RefreshMarkWidth, i / RefreshMarkWidth, Color.FromArgb(alpha, 255, 255, 255));
+        }
+        return mask;
+    }
+
     private static void DrawRefreshMark(Graphics g, float x, float y, float size, Brush brush)
     {
+        Color tint = brush is SolidBrush solid ? solid.Color : Color.White;
         var saved = g.Save();
         try
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            float stroke = Math.Max(1.6f, size * 0.108f);
-            float radius = size / 2f - 1.03f;
-            float cx = x + size / 2f, cy = y + size / 2f;
-            using var pen = new Pen(brush, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawArc(pen, cx - radius, cy - radius, radius * 2f, radius * 2f, -94f, 264f);
-            float u = size / 18f;
-            g.FillPolygon(brush, new[]
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            float height = size * RefreshMarkHeight / RefreshMarkWidth;
+            float top = y + (size - height) / 2f;
+            var destination = new[]
             {
-                new PointF(x + 1.15f * u, y + 1.40f * u),
-                new PointF(x + 1.15f * u, y + 6.65f * u),
-                new PointF(x + 8.20f * u, y + 3.20f * u)
+                new PointF(x, top),
+                new PointF(x + size, top),
+                new PointF(x, top + height)
+            };
+            var source = new RectangleF(0f, 0f, RefreshMarkWidth, RefreshMarkHeight);
+            var tintMatrix = new ColorMatrix(new[]
+            {
+                new[] { tint.R / 255f, 0f, 0f, 0f, 0f },
+                new[] { 0f, tint.G / 255f, 0f, 0f, 0f },
+                new[] { 0f, 0f, tint.B / 255f, 0f, 0f },
+                new[] { 0f, 0f, 0f, 1f, 0f },
+                new[] { 0f, 0f, 0f, 0f, 1f }
             });
+            using var attributes = new ImageAttributes();
+            attributes.SetColorMatrix(tintMatrix);
+            g.DrawImage(RefreshMark.Value, destination, source, GraphicsUnit.Pixel, attributes);
         }
         finally { g.Restore(saved); }
     }
@@ -176,6 +205,13 @@ public sealed class SoftButton : Button
                 g.DrawLines(pen, new[] { new PointF(x + size * .46f, y + size * .13f), new PointF(x + size * .14f, y + size * .13f), new PointF(x + size * .14f, y + size * .86f), new PointF(x + size * .46f, y + size * .86f) });
                 g.DrawLine(pen, x + size * .40f, y + size * .5f, x + size * .92f, y + size * .5f);
                 g.DrawLines(pen, new[] { new PointF(x + size * .72f, y + size * .30f), new PointF(x + size * .92f, y + size * .50f), new PointF(x + size * .72f, y + size * .70f) });
+                break;
+            case "trash":
+                g.DrawLine(pen, x + size * .12f, y + size * .27f, x + size * .88f, y + size * .27f);
+                g.DrawLines(pen, new[] { new PointF(x + size * .36f, y + size * .26f), new PointF(x + size * .39f, y + size * .12f), new PointF(x + size * .61f, y + size * .12f), new PointF(x + size * .64f, y + size * .26f) });
+                g.DrawLines(pen, new[] { new PointF(x + size * .23f, y + size * .28f), new PointF(x + size * .30f, y + size * .87f), new PointF(x + size * .70f, y + size * .87f), new PointF(x + size * .77f, y + size * .28f) });
+                g.DrawLine(pen, x + size * .42f, y + size * .43f, x + size * .44f, y + size * .72f);
+                g.DrawLine(pen, x + size * .58f, y + size * .43f, x + size * .56f, y + size * .72f);
                 break;
             case "minimize":
                 g.DrawLine(pen, x + size * .20f, y + size * .5f, x + size * .80f, y + size * .5f);

@@ -49,7 +49,6 @@ public sealed class LicinmContext : ApplicationContext
     private RegisteredWaitHandle? _showRegistration;
     private bool _ownsMutex;
     private bool _exiting;
-    private LinkState? _lastNotifiedState;
 
     public bool ShouldRun { get; }
 
@@ -89,16 +88,14 @@ public sealed class LicinmContext : ApplicationContext
             _updater = new UpdateService(_settings);
             _window = new MainWindow(_service, _settings, _updater);
             _tray = new TrayIcon();
-            _window.HideToTrayRequested += OnHideToTrayNotice;
             _window.ExitRequested += BeginExit;
+            _window.UninstallRequested += ConfirmUninstall;
             _service.StatusChanged += OnPlaybackStatusChanged;
             _service.DevicesChanged += OnPlaybackDevicesChanged;
-            _updater.StatusChanged += OnUpdateStatusChanged;
             _updater.RestartRequested += OnUpdateRestartRequested;
             _tray.ShowRequested += () => PostToUi(ShowMainWindow);
             _tray.ToggleRequested += () => PostToUi(() => _ = ToggleFromTrayAsync());
             _tray.LogRequested += () => PostToUi(OpenLogsFromTray);
-            _tray.UninstallRequested += () => PostToUi(ConfirmUninstall);
             _tray.ExitRequested += () => PostToUi(BeginExit);
             ShouldRun = true;
             Log.Write(startHidden ? "Started quietly in the tray." : "Started with the main window.");
@@ -227,7 +224,6 @@ public sealed class LicinmContext : ApplicationContext
             if (_service.Devices.Count == 0)
             {
                 ShowMainWindow();
-                _tray?.ShowNotice("还没有可接管的手机", "请确认手机蓝牙已打开，并且已经和这台电脑配对过。");
                 return;
             }
             var pick = _service.Devices.FirstOrDefault(d => string.Equals(d.Id, _settings.LastDeviceId, StringComparison.OrdinalIgnoreCase)) ?? _service.Devices[0];
@@ -273,12 +269,6 @@ public sealed class LicinmContext : ApplicationContext
         BeginExit();
     }
 
-    private void OnHideToTrayNotice()
-    {
-        if (_exiting || _tray == null) return;
-        _tray.ShowNotice("licinm 还在听候", "声音通道按当前状态继续工作。双击托盘里的 licinm，就能随时打开。");
-    }
-
     private void OnPlaybackDevicesChanged()
     {
         if (_exiting || _service == null) return;
@@ -294,22 +284,8 @@ public sealed class LicinmContext : ApplicationContext
 
     private void HandlePlaybackStatus(LinkStatus status)
     {
+        // 状态只更新托盘提示与窗口，不发送系统通知。
         UpdateTrayState(status);
-        if (_window == null || _window.Visible || _lastNotifiedState == status.State)
-        {
-            _lastNotifiedState = status.State;
-            return;
-        }
-        if (status.State == LinkState.NeedsAttention)
-        {
-            string title = status.LoopbackMuted ? "电脑端的 licinm 被静音了" : "连上了，但耳机里还没有声音";
-            _tray?.ShowNotice(title, status.Detail);
-        }
-        else if (status.State == LinkState.Cooldown)
-        {
-            _tray?.ShowNotice("licinm 先替你守着", status.Detail);
-        }
-        _lastNotifiedState = status.State;
     }
 
     private void UpdateTrayState(LinkStatus status)
@@ -317,19 +293,6 @@ public sealed class LicinmContext : ApplicationContext
         if (_tray == null || _service == null) return;
         bool available = _service.Engaged || _service.Devices.Count > 0 || status.Engaged;
         _tray.UpdateStatus(status, available, _service.ManualHandbackLocked);
-    }
-
-    private void OnUpdateStatusChanged(UpdateStatus status)
-    {
-        if (_exiting) return;
-        PostToUi(() => HandleUpdateStatus(status));
-    }
-
-    private void HandleUpdateStatus(UpdateStatus status)
-    {
-        if (_exiting || _window == null) return;
-        if (!_window.Visible && status.Phase == UpdatePhase.Available && !_settings.AutoUpdate)
-            _tray?.ShowNotice("发现 licinm 新版本", status.Message + "。打开托盘里的 licinm 即可安装。");
     }
 
     private void OnUpdateRestartRequested(string downloadedExe)
@@ -372,7 +335,6 @@ public sealed class LicinmContext : ApplicationContext
         Log.Write("Exit requested.");
         if (_updater != null)
         {
-            _updater.StatusChanged -= OnUpdateStatusChanged;
             _updater.RestartRequested -= OnUpdateRestartRequested;
             try { _updater.Dispose(); } catch { }
         }

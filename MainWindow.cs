@@ -33,6 +33,7 @@ public sealed class MainWindow : Form
     private readonly SoftButton _secondaryButton = new();
     private readonly SoftButton _logsButton = new();
     private readonly SoftButton _exitButton = new();
+    private readonly SoftButton _uninstallButton = new();
     private readonly SoftButton _updateButton = new();
     private readonly SoftButton _minimizeButton = new();
     private readonly SoftButton _closeButton = new();
@@ -170,6 +171,7 @@ public sealed class MainWindow : Form
 
     public event Action? HideToTrayRequested;
     public event Action? ExitRequested;
+    public event Action? UninstallRequested;
 
     public void AllowClose() => _allowClose = true;
 
@@ -207,6 +209,10 @@ public sealed class MainWindow : Form
         _logsButton.Click += OnOpenLogsClick;
         ConfigureRailButton(_exitButton, "ExitButton", "退出 licinm", "exit", "退出 licinm", false);
         _exitButton.Click += (_, _) => ExitRequested?.Invoke();
+        // 卸载入口放在主窗口侧栏；真正清理前由 LicinmContext.ConfirmUninstall 再向用户确认。
+        ConfigureRailButton(_uninstallButton, "UninstallButton", "卸载 licinm…", "trash", "卸载 licinm", false);
+        _uninstallButton.TextColor = WarmAction;
+        _uninstallButton.Click += (_, _) => UninstallRequested?.Invoke();
 
         ConfigureWindowButton(_minimizeButton, "MinimizeButton", "最小化", "minimize");
         _minimizeButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
@@ -228,7 +234,7 @@ public sealed class MainWindow : Form
 
         // 这里是 WinForms 真实子控件清单。画在窗口上的按钮文字、声波、卡片和小图标不是子控件，
         // 它们由 OnPaint 体系直接绘制；重新设计时请把这两类位置一起改，否则可点击区会与外观错位。
-        Controls.AddRange(new Control[] { _devicePicker, _refreshButton, _logsButton, _exitButton, _primaryButton, _secondaryButton, _updateButton, _minimizeButton, _closeButton, _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle });
+        Controls.AddRange(new Control[] { _devicePicker, _refreshButton, _logsButton, _exitButton, _uninstallButton, _primaryButton, _secondaryButton, _updateButton, _minimizeButton, _closeButton, _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle });
     }
 
     private void ConfigureUpdateButton()
@@ -331,6 +337,7 @@ public sealed class MainWindow : Form
         int railButtonY = P(DesignHeight - 83);
         _logsButton.Bounds = new Rectangle(P(24), railButtonY, P(125), P(38));
         _exitButton.Bounds = new Rectangle(P(151), railButtonY, P(125), P(38));
+        _uninstallButton.Bounds = new Rectangle(P(24), P(RailUninstallTop), P(252), P(34));
 
         int winY = P(20), bw = P(38), bh = P(34);
         int winStart = w - P(40) - bw * 2;
@@ -351,6 +358,7 @@ public sealed class MainWindow : Form
     private const float RailToggleTop = 370f;
     private const float RailToggleHeight = 44f;
     private const float RailToggleStride = 48f;
+    private const float RailUninstallTop = 638f;
     private const float UpdatePanelHeight = 72f;
 
     private RectangleF UpdatePanelRect(Graphics? g)
