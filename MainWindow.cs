@@ -1104,9 +1104,17 @@ public sealed class MainWindow : Form
         finally { _shapingCorners = false; }
     }
 
+    /// <summary>无边框窗体也要把最大化范围限制在当前显示器的工作区，不能盖住任务栏。</summary>
+    private void RefreshMaximizedBounds()
+    {
+        if (!IsHandleCreated) return;
+        MaximizedBounds = Screen.FromHandle(Handle).WorkingArea;
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        RefreshMaximizedBounds();
         UpdateUiScale();
         RefreshWindowCorners();
     }
@@ -1115,6 +1123,7 @@ public sealed class MainWindow : Form
     {
         base.OnResize(e);
         if (!IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+        if (WindowState == FormWindowState.Normal) RefreshMaximizedBounds();
         UpdateUiScale();
         RefreshWindowCorners();
         LayoutControls();
