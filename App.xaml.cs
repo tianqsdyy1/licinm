@@ -11,6 +11,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if LICINM_TESTING
+        if (args.Length == 1 && args[0] == "--test-launch-uninstall")
+            return Uninstaller.TryLaunch(out _) ? 0 : 4;
+#endif
+        int? uninstallExit = Uninstaller.RunIfRequested(args);
+        if (uninstallExit.HasValue) return uninstallExit.Value;
         int? helperExit = UpdateInstaller.RunApplyIfRequested(args);
         if (helperExit.HasValue) return helperExit.Value;
         using var startupTrim = WorkingSetTrim.BeginStartupGuard();
@@ -92,6 +98,7 @@ public sealed class LicinmContext : ApplicationContext
             _tray.ShowRequested += () => PostToUi(ShowMainWindow);
             _tray.ToggleRequested += () => PostToUi(() => _ = ToggleFromTrayAsync());
             _tray.LogRequested += () => PostToUi(OpenLogsFromTray);
+            _tray.UninstallRequested += () => PostToUi(ConfirmUninstall);
             _tray.ExitRequested += () => PostToUi(BeginExit);
             ShouldRun = true;
             Log.Write(startHidden ? "Started quietly in the tray." : "Started with the main window.");
@@ -241,6 +248,29 @@ public sealed class LicinmContext : ApplicationContext
             Log.Write("Open log folder failed: " + ex.Message);
             ShowMainWindow();
         }
+    }
+
+    /// <summary>卸载会删除程序、设置和日志，必须先得到用户的明确确认，再启动独立的清理助手。</summary>
+    private void ConfirmUninstall()
+    {
+        if (_exiting) return;
+        var answer = MessageBox.Show(
+            "卸载 licinm 前请确认：\n\n" +
+            "• 程序会先交还正在接管的手机声音，然后彻底退出。\n" +
+            "• 会删除当前这个 licinm.exe，以及旁边的 licinm.exe.sha256、更新备份残留。\n" +
+            "• 会移除「随电脑启动」登记。\n" +
+            "• 会删除本机的设置、已记住的设备、诊断日志和更新缓存，删除后无法恢复。\n\n" +
+            "如果只是想升级或暂时退出，请点「否」。",
+            "卸载 licinm — 无法撤销", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) return;
+        if (!Uninstaller.TryLaunch(out string error))
+        {
+            Log.Write("Uninstall could not start: " + error);
+            MessageBox.Show("无法开始自动卸载：\n\n" + error, "licinm 卸载", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        Log.Write("Uninstall: cleanup helper launched; exiting the current process.");
+        BeginExit();
     }
 
     private void OnHideToTrayNotice()
