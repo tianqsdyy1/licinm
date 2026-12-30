@@ -26,7 +26,7 @@ internal static class WindowCorners
     public static void Apply(IntPtr hwnd, int width, int height, int fallbackRadius)
     {
         if (hwnd == IntPtr.Zero) return;
-        int preference = DwmWindowCornerRound;
+        int preference = fallbackRadius <= 0 ? 1 : DwmWindowCornerRound;
         try
         {
             if (DwmSetWindowAttribute(hwnd, DwmWindowCornerPreference, ref preference, sizeof(int)) == 0) return;
@@ -34,7 +34,12 @@ internal static class WindowCorners
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
 
-        if (width <= 0 || height <= 0 || fallbackRadius <= 0) return;
+        if (fallbackRadius <= 0)
+        {
+            SetWindowRgn(hwnd, IntPtr.Zero, true);
+            return;
+        }
+        if (width <= 0 || height <= 0) return;
         int diameter = fallbackRadius * 2;
         IntPtr region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
         if (region == IntPtr.Zero) return;

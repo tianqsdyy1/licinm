@@ -38,7 +38,7 @@ public sealed class SoftToggle : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        float s = DeviceDpi / 96f;
+        float s = DeviceDpi / 96f * UiScale.Zoom;
         g.Clear(SurfaceColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.ScaleTransform(s, s);

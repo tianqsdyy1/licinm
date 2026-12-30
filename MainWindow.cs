@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using licinm.Controls;
 using licinm.Models;
 using licinm.Services;
@@ -65,6 +66,8 @@ public sealed class MainWindow : Form
     private readonly Font _fDb = new("Microsoft YaHei UI", 18f, FontStyle.Bold, GraphicsUnit.Pixel);
     private readonly Font _fUnit = new("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fOutputCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
+    private readonly Font _fHeadlineCompact = new("Microsoft YaHei UI", 28f, FontStyle.Bold, GraphicsUnit.Pixel);
+    private readonly Font _fOutputCaptionCompact = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fFooter = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fUpdateText = new("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fTagline = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -105,12 +108,17 @@ public sealed class MainWindow : Form
     private float _meterLevel;
     private double _lastAnimSeconds;
 
-    // 布局约定：窗口是固定尺寸的工具面板，不再按工作区取舍大小、不提供拖拽缩放或最大化。
-    // 所有坐标和字号均以 96 DPI 的逻辑像素书写，只有 P(...) 在交给 WinForms 前换算成物理像素；
-    // GDI+ 的画笔仍用逻辑坐标，所以改设计稿时应同时检查 LayoutControls（控件位置）和 Paint*（自绘部分）。
-    private const int DesignWidth = 1100;
+    // 1100×780 是默认设计稿：左侧深绿区域可在 300→260 逻辑像素间收窄，米色主区吃剩余宽度并可拉伸/收缩。
+    // 字体、图标、卡片和控件共用同一个纵向缩放比例；宽度不足时先压侧栏、再收主区，最后才整体缩小，避免裁掉底部。
+    private const float DesignWidth = 1100f;
     private const int DesignHeight = 780;
-    private const int RailWidth = 300;
+    private const float MaxRailWidth = 300f;
+    private const float MinRailWidth = 260f;
+    private const float IdealMainWidth = 724f;
+    private const float MinMainWidth = 680f;
+    private const float MaxMainWidth = 940f;
+    private const float MainSideGap = 38f;
+    private const float MinLogicalWidth = MinRailWidth + MainSideGap * 2f + MinMainWidth;
 
     public MainWindow(PlaybackService service, AppSettings settings, UpdateService updater)
     {
@@ -123,7 +131,7 @@ public sealed class MainWindow : Form
         Text = "licinm";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
-        MaximizeBox = false;
+        MaximizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Paper;
         DoubleBuffered = true;
@@ -136,7 +144,12 @@ public sealed class MainWindow : Form
         catch { }
         BuildControls();
         _ = Handle;
-        ClientSize = new Size(P(DesignWidth), P(DesignHeight));
+        _zoom = 1f;
+        _originX = _originY = 0;
+        UiScale.Zoom = 1f;
+        MinimumSize = new Size(P0(825), P0(585));
+        ClientSize = new Size(P0(DesignWidth), P0(DesignHeight));
+        UpdateUiScale();
         LayoutControls();
 
         _settingsReady = false;
@@ -307,47 +320,106 @@ public sealed class MainWindow : Form
         t.ForeColor = Color.FromArgb(233, 244, 238);
     }
 
-    private int P(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+    private float _zoom = 1f;
+    private float RenderScale => DeviceDpi / 96f * _zoom;
+    private int _originX;
+    private int _originY;
+
+    // P0 只负责长度和字号缩放；P、PY 再把设计稿的 X、Y 坐标加上画布居中时的留白偏移。
+    private int P0(float logical) => (int)Math.Round(logical * RenderScale);
+    private int P(float logical) => _originX + P0(logical);
+    private int PY(float logical) => _originY + P0(logical);
+
+    private float _railWidth = MaxRailWidth;
+    private float _mainLeftLogical = MaxRailWidth + MainSideGap;
+    private float _mainWidthLogical = IdealMainWidth;
+    private float _logicalWidth = DesignWidth;
 
     /// <summary>
-    /// 唯一的 WinForms 控件布局。改窗口设计时先改 DesignWidth/DesignHeight，再改这里各控件矩形；
-    /// 自绘内容在 PaintRail、PaintMain、PaintCards、PaintUpdatePanel 中按同一套逻辑坐标绘制。
-    /// 固定窗口仍保留 DPI 换算，文字和点击区不会在高分屏上错位。
+    /// 纵向比例取“可用高度”和“最小横向设计宽度”中更紧的一项。
+    /// 宽度变化先压缩绿色侧栏（300→260），再把剩余宽度给米色主区（680～940）；超过上限时主区内容在米色区域居中。
+    /// 只有窗口高宽比比最小横向布局更瘦时才会出现上下留白，整张界面居中而不是只画上半截。
+    /// </summary>
+    private void UpdateUiScale()
+    {
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+        float device = DeviceDpi / 96f;
+        if (device <= 0f) return;
+        float heightFit = ClientSize.Height / (device * DesignHeight);
+        float widthFit = ClientSize.Width / (device * MinLogicalWidth);
+        _zoom = Math.Clamp(Math.Min(heightFit, widthFit), 0.25f, 4f);
+        float s = device * _zoom;
+        float logicalWidth = ClientSize.Width / s;
+        _logicalWidth = logicalWidth;
+        _railWidth = Math.Clamp(logicalWidth - (IdealMainWidth + MainSideGap * 2f), MinRailWidth, MaxRailWidth);
+        float beigeWidth = Math.Max(MinMainWidth, logicalWidth - _railWidth - MainSideGap * 2f);
+        _mainWidthLogical = Math.Min(beigeWidth, MaxMainWidth);
+        _mainLeftLogical = _railWidth + MainSideGap + (beigeWidth - _mainWidthLogical) / 2f;
+        _originX = 0;
+        _originY = Math.Max(0, (ClientSize.Height - (int)Math.Round(DesignHeight * s)) / 2);
+        UiScale.Zoom = _zoom;
+    }
+
+    private bool IsCompactLayout => false;
+    private float CurrentRailWidth => _railWidth;
+    private float MainLeftLogical => _mainLeftLogical;
+    private float MainWidthLogical => _mainWidthLogical;
+    private float MainRightLogical => _mainLeftLogical + _mainWidthLogical;
+    private float WindowButtonsLogicalStart => _logicalWidth - 40f - 38f * 2f;
+    private bool StackCards => false;
+    private float CurrentCardHeight => 139f;
+    private float CurrentUpdateHeight => UpdatePanelHeight;
+
+    /// <summary>
+    /// 控件位置随同一缩放比例变化，几何常量和 Paint* 的设计稿坐标保持一致。
     /// </summary>
     private void LayoutControls()
     {
         if (_devicePicker == null || !IsHandleCreated) return;
-        int w = ClientSize.Width;
-        if (w <= 0) return;
-        _devicePicker.Bounds = new Rectangle(P(28), P(228), P(200), P(42));
-        _refreshButton.Bounds = new Rectangle(P(236), P(228), P(40), P(42));
+        if (ClientSize.Width <= 0) return;
+        float railW = CurrentRailWidth;
+        bool compact = IsCompactLayout;
+        float hLogical = DesignHeight;
+
+        float pickerX = compact ? 14f : 28f;
+        float pickerW = railW - pickerX * 2f - 48f;
+        float refreshX = railW - pickerX - 40f;
+        _devicePicker.Bounds = new Rectangle(P(pickerX), PY(228), P0(pickerW), P0(42));
+        _refreshButton.Bounds = new Rectangle(P(refreshX), PY(228), P0(40), P0(42));
 
         // 侧栏五个开关从 y=370 起，每行 44 高、步距 48；PaintRail 中的「偏好」标题也按这个起点画。
-        int toggleTop = P(RailToggleTop);
+        int toggleTop = PY(RailToggleTop);
+        float toggleX = compact ? 12f : 20f;
+        float toggleW = railW - toggleX * 2f;
         SoftToggle[] toggles = { _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle };
         for (int i = 0; i < toggles.Length; i++)
-            toggles[i].Bounds = new Rectangle(P(20), toggleTop + P(RailToggleStride * i), P(260), P(RailToggleHeight));
+            toggles[i].Bounds = new Rectangle(P(toggleX), toggleTop + P0(RailToggleStride * i), P0(toggleW), P0(RailToggleHeight));
 
-        int railButtonY = P(DesignHeight - 83);
-        _logsButton.Bounds = new Rectangle(P(24), railButtonY, P(125), P(38));
-        _exitButton.Bounds = new Rectangle(P(151), railButtonY, P(125), P(38));
+        int railButtonY = PY(hLogical - 83f);
+        float railGap = compact ? 8f : 3f;
+        float railPad = compact ? 14f : 24f;
+        float railButtonW = (railW - railPad * 2f - railGap) / 2f;
+        _logsButton.Bounds = new Rectangle(P(railPad), railButtonY, P0(railButtonW), P0(38));
+        _exitButton.Bounds = new Rectangle(P(railPad + railButtonW + railGap), railButtonY, P0(railButtonW), P0(38));
 
-        int winY = P(20), bw = P(38), bh = P(34);
-        int winStart = w - P(40) - bw * 2;
+        int winY = PY(20), bw = P0(38), bh = P0(34);
+        int winStart = P(WindowButtonsLogicalStart);
         _minimizeButton.Bounds = new Rectangle(winStart, winY, bw, bh);
         _closeButton.Bounds = new Rectangle(winStart + bw, winY, bw, bh);
 
         int stageY = StageTop(null);
-        int actionsY = P(stageY + StageHeightFor(CountDetailLines(null)) + 19);
-        int mainX = P(338);
-        _primaryButton.Bounds = new Rectangle(mainX, actionsY, P(200), P(46));
-        _secondaryButton.Bounds = new Rectangle(mainX + P(218), actionsY, P(156), P(46));
+        int actionsY = PY(stageY + StageHeightFor(CountDetailLines(null)) + (compact ? 14 : 19));
+        int mainX = P(MainLeftLogical);
+        int actionH = compact ? 40 : 46;
+        _primaryButton.Bounds = new Rectangle(mainX, actionsY, P0(200), P0(actionH));
+        _secondaryButton.Bounds = new Rectangle(mainX + P0(218), actionsY, P0(156), P0(actionH));
 
         var updateRect = UpdatePanelRect(null);
-        _updateButton.Bounds = new Rectangle(P(updateRect.Right - 142f), P(updateRect.Y + (updateRect.Height - 38f) / 2f), P(124), P(38));
+        int updateButtonH = compact ? 34 : 38;
+        _updateButton.Bounds = new Rectangle(P(updateRect.Right - 142f), PY(updateRect.Y + (updateRect.Height - updateButtonH) / 2f), P0(124), P0(updateButtonH));
     }
 
-    // 以下是固定设计稿的共用坐标。改侧栏偏好区高度或卡片下方更新条时，让 LayoutControls 和绘制共用常量，避免漂移。
+    // 以下是共用坐标。改侧栏偏好区高度或卡片下方更新条时，让 LayoutControls 和绘制共用常量，避免漂移。
     private const float RailToggleTop = 370f;
     private const float RailToggleHeight = 44f;
     private const float RailToggleStride = 48f;
@@ -355,21 +427,21 @@ public sealed class MainWindow : Form
 
     private RectangleF UpdatePanelRect(Graphics? g)
     {
-        float x = RailWidth + 38f;
-        float width = DesignWidth - RailWidth - 76f;
-        int stageY = StageTop(g);
-        float y = stageY + StageHeightFor(CountDetailLines(g)) + 86 + 139 + 16;
-        return new RectangleF(x, y, width, UpdatePanelHeight);
+        bool compact = IsCompactLayout;
+        float cardsY = StageTop(g) + StageHeightFor(CountDetailLines(g)) + (compact ? 70f : 86f);
+        float cardsHeight = compact ? CurrentCardHeight * 2f + 10f : CurrentCardHeight;
+        float y = cardsY + cardsHeight + (compact ? 12f : 16f);
+        return new RectangleF(MainLeftLogical, y, MainWidthLogical, CurrentUpdateHeight);
     }
 
-    private int StageTop(Graphics? g) => 162 + (CountDetailLines(g) - 1) * 21;
-    private int StageHeightFor(int lines) => lines >= 3 ? 176 : 200;
+    private int StageTop(Graphics? g) => (IsCompactLayout ? 128 : 162) + (CountDetailLines(g) - 1) * (IsCompactLayout ? 20 : 21);
+    private int StageHeightFor(int lines) => IsCompactLayout ? 148 : lines >= 3 ? 176 : 200;
 
     private int CountDetailLines(Graphics? g)
     {
         string detail = _detailOverride ?? _status.Detail;
         if (string.IsNullOrEmpty(detail)) return 1;
-        float w = _status != null ? (ClientSize.Width - P(376)) / (DeviceDpi / 96f) : 724f;
+        float w = _status != null ? MainWidthLogical : (IsCompactLayout ? 472f : 724f);
         if (w <= 0) return 1;
         if (g != null)
         {
@@ -399,9 +471,43 @@ public sealed class MainWindow : Form
         UpdateAnimationState();
     }
 
+    private bool _initialFitDone;
+
+    private void FitToScreen()
+    {
+        var area = Screen.FromHandle(Handle).WorkingArea;
+        float device = DeviceDpi / 96f;
+        int wantW = (int)Math.Round(DesignWidth * device);
+        int wantH = (int)Math.Round(DesignHeight * device);
+        float fit = Math.Min(1f, Math.Min((area.Width - 48f) / wantW, (area.Height - 48f) / wantH));
+        fit = Math.Max(0.25f, fit);
+        int w = (int)Math.Round(wantW * fit);
+        int h = (int)Math.Round(w * DesignHeight / DesignWidth);
+        if (h > area.Height - 48)
+        {
+            h = Math.Max(1, area.Height - 48);
+            w = (int)Math.Round(h * DesignWidth / DesignHeight);
+        }
+        float minZoom = Math.Min(0.5f, fit);
+        int minW = Math.Max(320, (int)Math.Round(device * MinLogicalWidth * minZoom));
+        int minH = Math.Max(240, (int)Math.Round(device * DesignHeight * minZoom));
+        MinimumSize = new Size(Math.Min(w, minW), Math.Min(h, minH));
+        if (WindowState == FormWindowState.Normal)
+            Bounds = new Rectangle(area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h);
+        UpdateUiScale();
+        LayoutControls();
+        RefreshWindowCorners();
+        Invalidate();
+    }
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (!_initialFitDone)
+        {
+            _initialFitDone = true;
+            FitToScreen();
+        }
         UpdateAnimationState();
         _ = EnsureInitializedAsync();
     }
@@ -622,7 +728,7 @@ public sealed class MainWindow : Form
         _updateStatus = status;
         UpdateUpdateButton();
         var r = UpdatePanelRect(null);
-        Invalidate(new Rectangle(P(r.X), P(r.Y), P(r.Width), P(r.Height)));
+        Invalidate(new Rectangle(P(r.X), PY(r.Y), P0(r.Width), P0(r.Height)));
     }
 
     /// <summary>
@@ -969,7 +1075,7 @@ public sealed class MainWindow : Form
         float targetLevel = LevelFromPeak(_displayedPeak);
         _meterLevel += (targetLevel - _meterLevel) * Math.Min(1f, dt * 10f);
         if (!Visible) return;
-        int x = P(338), y = P(StageTop(null)), w = ClientSize.Width - P(376), h = P(StageHeightFor(CountDetailLines(null)));
+        int x = P(MainLeftLogical), y = PY(StageTop(null)), w = P0(MainWidthLogical), h = P0(StageHeightFor(CountDetailLines(null)));
         Invalidate(new Rectangle(x, y, w, h));
     }
 
@@ -994,66 +1100,96 @@ public sealed class MainWindow : Form
     {
         if (_shapingCorners || !IsHandleCreated) return;
         _shapingCorners = true;
-        try { WindowCorners.Apply(Handle, ClientSize.Width, ClientSize.Height, P(12)); }
+        try { WindowCorners.Apply(Handle, ClientSize.Width, ClientSize.Height, WindowState == FormWindowState.Maximized ? 0 : P0(12)); }
         finally { _shapingCorners = false; }
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        UpdateUiScale();
         RefreshWindowCorners();
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        if (!IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+        UpdateUiScale();
         RefreshWindowCorners();
+        LayoutControls();
+        if (Visible) Invalidate();
     }
 
     /// <summary>
-    /// 自绘无边框窗体不再由系统提供标题栏拖动。把绘制区域的点击命中交给系统的标题栏行为；
-    /// 按钮、开关和设备选择器等真实子控件仍各自处理点击，不会被这里抢走。
+    /// 保留系统的标题栏拖动、边缘缩放与贴边/最大化；内部区域命中标题栏，四边留给缩放，真实子控件继续自行接收鼠标。
+    /// 宽高可由用户分别调整，实际几何由 UpdateUiScale 弹性分配，不锁死窗口比例。
     /// </summary>
     protected override void WndProc(ref Message m)
     {
         const int WM_NCHITTEST = 0x0084;
         const int HTCLIENT = 1;
         const int HTCAPTION = 2;
+        const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
         base.WndProc(ref m);
-        if (m.Msg == WM_NCHITTEST && m.Result == (IntPtr)HTCLIENT)
+        if (m.Msg != WM_NCHITTEST || m.Result != (IntPtr)HTCLIENT) return;
+        if (WindowState == FormWindowState.Maximized)
+        {
             m.Result = (IntPtr)HTCAPTION;
+            return;
+        }
+        long packed = m.LParam.ToInt64();
+        var screen = new Point(unchecked((short)(packed & 0xffff)), unchecked((short)((packed >> 16) & 0xffff)));
+        var pt = PointToClient(screen);
+        int edge = Math.Max(6, P0(8));
+        bool left = pt.X < edge, right = pt.X >= ClientSize.Width - edge;
+        bool top = pt.Y < edge, bottom = pt.Y >= ClientSize.Height - edge;
+        if (top && left) m.Result = (IntPtr)HTTOPLEFT;
+        else if (top && right) m.Result = (IntPtr)HTTOPRIGHT;
+        else if (bottom && left) m.Result = (IntPtr)HTBOTTOMLEFT;
+        else if (bottom && right) m.Result = (IntPtr)HTBOTTOMRIGHT;
+        else if (left) m.Result = (IntPtr)HTLEFT;
+        else if (right) m.Result = (IntPtr)HTRIGHT;
+        else if (top) m.Result = (IntPtr)HTTOP;
+        else if (bottom) m.Result = (IntPtr)HTBOTTOM;
+        else m.Result = (IntPtr)HTCAPTION;
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        float s = DeviceDpi / 96f;
+        float s = RenderScale;
         g.Clear(Paper);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        var stagePhysical = new Rectangle(P(338), P(StageTop(null)), ClientSize.Width - P(376), P(StageHeightFor(CountDetailLines(null))));
+        var stagePhysical = new Rectangle(P(MainLeftLogical), PY(StageTop(null)), P0(MainWidthLogical), P0(StageHeightFor(CountDetailLines(null))));
         if (Visible && e.ClipRectangle.Width > 0 && e.ClipRectangle.Height > 0 && stagePhysical.Contains(e.ClipRectangle))
         {
-            g.ScaleTransform(s, s);
-            float pw = ClientSize.Width / s;
+            using var clipTransform = new Matrix(s, 0f, 0f, s, _originX, _originY);
+            g.Transform = clipTransform;
             int ln = CountDetailLines(g);
-            var sr = new RectangleF(338f, StageTop(g), pw - 338f - 38f, StageHeightFor(ln));
+            var sr = new RectangleF(MainLeftLogical, StageTop(g), MainWidthLogical, StageHeightFor(ln));
             using (var paper = new SolidBrush(Paper)) g.FillRectangle(paper, sr.X - 2f, sr.Y - 2f, sr.Width + 4f, sr.Height + 4f);
             PaintStage(g, sr, ln, StageHeightFor(ln));
             return;
         }
-        g.ScaleTransform(s, s);
-        float w = ClientSize.Width / s, h = ClientSize.Height / s;
-        const float railW = 300f;
-        PaintRail(g, w, h, railW);
-        PaintMain(g, w, h, railW);
+        int railPx = P0(CurrentRailWidth);
+        if (railPx > 2 && ClientSize.Height > 2)
+        {
+            using var back = new LinearGradientBrush(new RectangleF(-1f, -1f, railPx + 2f, ClientSize.Height + 2f), RailTop, RailSurface, 90f);
+            g.FillRectangle(back, 0, 0, railPx, ClientSize.Height);
+        }
+        using var transform = new Matrix(s, 0f, 0f, s, _originX, _originY);
+        g.Transform = transform;
+        float logicalWidth = ClientSize.Width / s;
+        PaintRail(g, logicalWidth, DesignHeight, CurrentRailWidth);
+        PaintMain(g, logicalWidth, DesignHeight, CurrentRailWidth);
     }
 
     private void PaintRail(Graphics g, float w, float h, float railW)
     {
-        var rail = new RectangleF(0, 0, railW, h);
-        using (var rb = new LinearGradientBrush(new RectangleF(0, -1, railW + 2, h + 2), RailTop, RailSurface, 90f)) g.FillRectangle(rb, rail);
+        // 侧栏底色已由 OnPaint 按整个窗口高度铺好；这里只画发光、细环和文字，避免居中留白时出现接缝。
         using (var glow = new SolidBrush(Color.FromArgb(12, 119, 192, 174))) g.FillEllipse(glow, railW - 132f, -122f, 228f, 228f);
         using (var ring = new Pen(Color.FromArgb(18, 119, 186, 171), 1.2f))
         {
@@ -1081,38 +1217,49 @@ public sealed class MainWindow : Form
         DrawText(g, "把手机的声音，", _fSlogan, Color.FromArgb(246, 249, 242), 29f, 110f);
         DrawText(g, "稳稳接到电脑上。", _fSlogan, Color.FromArgb(246, 249, 242), 29f, 146f);
         DrawText(g, "接管哪一台", _fRailLabel, Color.FromArgb(184, 211, 202), 28f, 195f);
-        DrawText(g, "在手机上播放音乐或视频，licinm 会让电脑", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 285f);
-        DrawText(g, "成为它的扬声器。不需要时，随时交还。", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 306f);
+        if (railW < 280f)
+        {
+            DrawText(g, "在手机上播放音乐或视频，licinm 会让", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 285f);
+            DrawText(g, "电脑成为扬声器；不需要时随时交还。", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 306f);
+        }
+        else
+        {
+            DrawText(g, "在手机上播放音乐或视频，licinm 会让电脑", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 285f);
+            DrawText(g, "成为它的扬声器。不需要时，随时交还。", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 306f);
+        }
         int toggleTop = (int)RailToggleTop;
         DrawText(g, "偏好", _fRailLabel, Color.FromArgb(184, 211, 202), 28f, toggleTop - 30f);
-        using (var sep = new Pen(Color.FromArgb(33, 168, 203, 190), 1f)) g.DrawLine(sep, 28f, h - 92f, 272f, h - 92f);
+        using (var sep = new Pen(Color.FromArgb(33, 168, 203, 190), 1f)) g.DrawLine(sep, 28f, h - 92f, railW - 28f, h - 92f);
         DrawText(g, _version, _fTagline, Color.FromArgb(143, 188, 180), 28f, h - 30f);
     }
 
     private void PaintMain(Graphics g, float w, float h, float railW)
     {
-        float x = railW + 38f;
-        float mainW = w - railW - 76f;
-        float winStart = w - 40f - 38f * 2f;
+        bool compact = IsCompactLayout;
+        float x = MainLeftLogical;
+        float mainW = MainWidthLogical;
+        float accentY = compact ? 22f : 30f;
+        float chipY = compact ? 22f : 30f;
+        float chipH = compact ? 26f : 28f;
 
-        using (var dot = new SolidBrush(Color.FromArgb(242, 151, 95))) g.FillEllipse(dot, x + 1f, 36.5f, 6f, 6f);
-        DrawText(g, "此刻的声音", _fEyebrow, Color.FromArgb(65, 104, 100), x + 13f, 30f);
+        using (var dot = new SolidBrush(Color.FromArgb(242, 151, 95))) g.FillEllipse(dot, x + 1f, accentY + 6.5f, 6f, 6f);
+        DrawText(g, "此刻的声音", _fEyebrow, Color.FromArgb(65, 104, 100), x + 13f, accentY);
 
         var chipFont = _fChip;
         var chipSize = g.MeasureString(_chipText, chipFont, 1000, StringFormat.GenericTypographic);
         float chipW = (float)Math.Ceiling(chipSize.Width) + 36f;
-        float chipX = winStart - 14f - chipW;
-        var chipRect = new RectangleF(chipX, 30f, chipW, 28f);
-        using (var cp = UiPaint.Round(chipRect, 14f))
+        float chipX = MainRightLogical - 130f - chipW;
+        var chipRect = new RectangleF(chipX, chipY, chipW, chipH);
+        using (var cp = UiPaint.Round(chipRect, chipH / 2f))
         using (var cb = new SolidBrush(_chipBg)) g.FillPath(cb, cp);
-        using (var db = new SolidBrush(_chipDot)) g.FillEllipse(db, chipX + 13f, 40.5f, 6.5f, 6.5f);
-        DrawTextCentered(g, _chipText, chipFont, _chipFg, new RectangleF(chipX + 24f, 30f, chipW - 30f, 28f), StringAlignment.Near);
+        using (var db = new SolidBrush(_chipDot)) g.FillEllipse(db, chipX + 13f, chipY + (chipH - 6.5f) / 2f, 6.5f, 6.5f);
+        DrawTextCentered(g, _chipText, chipFont, _chipFg, new RectangleF(chipX + 24f, chipY, chipW - 30f, chipH), StringAlignment.Near);
 
-        DrawText(g, _status.Headline, _fHeadline, Ink, x, 68f);
+        DrawText(g, _status.Headline, compact ? _fHeadlineCompact : _fHeadline, Ink, x, compact ? 54f : 68f);
         string detail = _detailOverride ?? _status.Detail;
         using (var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None })
         using (var db = new SolidBrush(Color.FromArgb(79, 111, 108)))
-            g.DrawString(detail ?? "", _fDetail, db, new RectangleF(x + 1f, 120f, mainW - 3f, 64f), sf);
+            g.DrawString(detail ?? "", _fDetail, db, new RectangleF(x + 1f, compact ? 90f : 120f, mainW - 3f, 64f), sf);
 
         int lines = CountDetailLines(g);
         int stageY = StageTop(g);
@@ -1120,7 +1267,7 @@ public sealed class MainWindow : Form
         var stage = new RectangleF(x, stageY, mainW, stageH);
         PaintStage(g, stage, lines, stageH);
 
-        int cardsY = stageY + stageH + 86;
+        int cardsY = stageY + stageH + (compact ? 70 : 86);
         PaintCards(g, x, cardsY, mainW, h);
         PaintUpdatePanel(g, UpdatePanelRect(g));
     }
@@ -1134,7 +1281,8 @@ public sealed class MainWindow : Form
         using var path = UiPaint.Round(rect, 18f);
         using (var fill = new SolidBrush(UpdatePanel)) g.FillPath(fill, path);
         using (var border = new Pen(Color.FromArgb(244, 237, 222), 1f)) g.DrawPath(border, path);
-        DrawText(g, "软件更新", _fCardCaption, Color.FromArgb(96, 124, 118), rect.X + 22f, rect.Y + 11f);
+        bool compact = IsCompactLayout;
+        DrawText(g, "软件更新", _fCardCaption, Color.FromArgb(96, 124, 118), rect.X + 22f, rect.Y + (compact ? 6f : 11f));
         Color color = _updateStatus.Phase switch
         {
             UpdatePhase.Failed => WarningInk,
@@ -1144,7 +1292,7 @@ public sealed class MainWindow : Form
         };
         using var text = new SolidBrush(color);
         using var format = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None };
-        g.DrawString(_updateStatus.Message, _fUpdateText, text, new RectangleF(rect.X + 22f, rect.Y + 32f, rect.Width - 180f, 36f), format);
+        g.DrawString(_updateStatus.Message, _fUpdateText, text, new RectangleF(rect.X + 22f, rect.Y + (compact ? 24f : 32f), rect.Width - 180f, 36f), format);
     }
 
     private readonly record struct StageColors(Color Bg1, Color Bg2, Color Bar1, Color Bar2, Color Bar3);
@@ -1170,7 +1318,8 @@ public sealed class MainWindow : Form
 
         var saved = g.Save();
         g.SetClip(path, CombineMode.Intersect);
-        float cy = rect.Y + 104f;
+        bool compact = IsCompactLayout;
+        float cy = rect.Y + (compact ? 90f : 104f);
         using (var orbit = new Pen(Color.FromArgb(46, 255, 255, 255), 1.15f))
         {
             g.DrawEllipse(orbit, rect.X + 70f, cy - 89f, rect.Width - 140f, 178f);
@@ -1180,7 +1329,7 @@ public sealed class MainWindow : Form
         const int bars = 49;
         EnsureBarPens(sc);
         float left = rect.X + 35f, right = rect.Right - 35f, span = right - left;
-        float maxHeight = (stageH >= 200 ? 104f : 88f) * _flowEnergy;
+        float maxHeight = (compact ? 64f : stageH >= 200 ? 104f : 88f) * _flowEnergy;
         for (int i = 0; i < bars; i++)
         {
             float t = i / (float)(bars - 1);
@@ -1196,7 +1345,7 @@ public sealed class MainWindow : Form
 
         using var badgeText = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap };
         var measured = g.MeasureString(_stageLabel, _fBadge, 1000, badgeText);
-        var badgeRect = new RectangleF(rect.X + 20f, rect.Y + 16f, (float)Math.Ceiling(measured.Width) + 38f, 28f);
+        var badgeRect = new RectangleF(rect.X + 20f, rect.Y + (compact ? 12f : 16f), (float)Math.Ceiling(measured.Width) + 38f, 28f);
         using (var bp = UiPaint.Round(badgeRect, 14f))
         using (var bb = new SolidBrush(Color.FromArgb(184, 255, 255, 255))) g.FillPath(bb, bp);
         using (var dot = new SolidBrush(_chipDot)) g.FillEllipse(dot, badgeRect.X + 14f, badgeRect.Y + 10f, 6.5f, 6.5f);
@@ -1220,54 +1369,62 @@ public sealed class MainWindow : Form
 
     private void PaintCards(Graphics g, float x, float y, float mainW, float h)
     {
-        float rightW = 294f, gap = 18f, leftW = mainW - rightW - gap;
-        var leftRect = new RectangleF(x, y, leftW, 139f);
-        using (var shadowPath = UiPaint.Round(new RectangleF(x - 1f, y + 3f, leftW + 2f, 139f), 23f))
+        bool compact = IsCompactLayout;
+        float cardH = CurrentCardHeight;
+        float rightW = StackCards ? mainW : Math.Clamp(mainW * 294f / 724f, 294f, 380f);
+        float gap = compact ? 10f : 18f;
+        float leftW = StackCards ? mainW : mainW - rightW - gap;
+        float rx = StackCards ? x : x + mainW - rightW;
+        float ry = StackCards ? y + cardH + gap : y;
+        float radius = compact ? 22f : 23f;
+        float leftPad = compact ? 18f : 21f;
+        var leftRect = new RectangleF(x, y, leftW, cardH);
+        using (var shadowPath = UiPaint.Round(new RectangleF(x - 1f, y + 3f, leftW + 2f, cardH), radius))
         using (var shadow = new SolidBrush(Color.FromArgb(16, 75, 68, 45))) g.FillPath(shadow, shadowPath);
-        using (var lp = UiPaint.Round(leftRect, 23f))
+        using (var lp = UiPaint.Round(leftRect, radius))
         using (var lb = new SolidBrush(Color.FromArgb(255, 253, 247))) g.FillPath(lb, lp);
-        using (var border = new Pen(Color.FromArgb(244, 237, 222), 1f)) { using var lpp = UiPaint.Round(leftRect, 23f); g.DrawPath(border, lpp); }
-        DrawText(g, "电脑实际收到的声音", _fCardCaption, Color.FromArgb(88, 123, 117), x + 21f, y + 15f);
-        DrawText(g, _levelText, _fLevel, _levelColor, x + 22f, y + 47f);
+        using (var border = new Pen(Color.FromArgb(244, 237, 222), 1f)) { using var lpp = UiPaint.Round(leftRect, radius); g.DrawPath(border, lpp); }
+        DrawText(g, "电脑实际收到的声音", _fCardCaption, Color.FromArgb(88, 123, 117), x + leftPad, y + (compact ? 10f : 15f));
+        DrawText(g, _levelText, _fLevel, _levelColor, x + leftPad + 1f, y + (compact ? 32f : 47f));
         string dbText = FormatDb(_displayedPeak);
         var labelW = g.MeasureString(_levelText, _fLevel, 1000, StringFormat.GenericTypographic).Width;
-        float dbX = x + 22f + labelW + 9f;
-        DrawText(g, dbText, _fDb, Color.FromArgb(77, 118, 111), dbX, y + 54f);
+        float dbX = x + leftPad + 1f + labelW + (compact ? 7f : 9f);
+        DrawText(g, dbText, _fDb, Color.FromArgb(77, 118, 111), dbX, y + (compact ? 39f : 54f));
         if (dbText != "—")
         {
             var dbW = g.MeasureString(dbText, _fDb, 1000, StringFormat.GenericTypographic).Width;
-            DrawText(g, "dBFS", _fUnit, Color.FromArgb(122, 144, 137), dbX + dbW + 4f, y + 61f);
+            DrawText(g, "dBFS", _fUnit, Color.FromArgb(122, 144, 137), dbX + dbW + 4f, y + (compact ? 45f : 61f));
         }
         const int segments = 24;
-        float segY = y + 101f, segH = 18f;
-        float available = leftW - 42f;
-        float segW = 8.4f, segGap = (available - segments * segW) / (segments - 1);
+        float segY = y + (compact ? 80f : 101f), segH = compact ? 16f : 18f;
+        float available = leftW - leftPad * 2f;
+        float segW = compact ? 8f : Math.Clamp((available - (segments - 1) * 7.32f) / segments, 6.2f, 12f);
+        float segGap = (available - segments * segW) / (segments - 1);
         for (int i = 0; i < segments; i++)
         {
             float threshold = i / (float)(segments - 1);
             bool lit = i < segments - 1 ? _meterLevel >= threshold : _meterLevel >= .985f;
             Color c = lit ? UiPaint.Mix(Color.FromArgb(30, 153, 139), Color.FromArgb(66, 171, 143), threshold) : Color.FromArgb(223, 232, 225);
             using var sb = new SolidBrush(c);
-            using var sp = UiPaint.Round(new RectangleF(x + 21f + i * (segW + segGap), segY, segW, segH), 3.2f);
+            using var sp = UiPaint.Round(new RectangleF(x + leftPad + i * (segW + segGap), segY, segW, segH), 3.2f);
             g.FillPath(sb, sp);
         }
 
-        float rx = x + mainW - rightW;
-        var rightRect = new RectangleF(rx, y, rightW, 139f);
-        using (var rp = UiPaint.Round(rightRect, 23f))
+        var rightRect = new RectangleF(rx, ry, rightW, cardH);
+        using (var rp = UiPaint.Round(rightRect, radius))
         using (var rb = new SolidBrush(Color.FromArgb(252, 247, 237))) g.FillPath(rb, rp);
-        using (var border = new Pen(Color.FromArgb(236, 224, 206), 1f)) { using var rpp = UiPaint.Round(rightRect, 23f); g.DrawPath(border, rpp); }
-        DrawText(g, "声音最后去哪里", _fCardCaption, Color.FromArgb(137, 116, 91), rx + 21f, y + 15f);
-        var iconRect = new RectangleF(rx + 20f, y + 66f, 44f, 44f);
+        using (var border = new Pen(Color.FromArgb(236, 224, 206), 1f)) { using var rpp = UiPaint.Round(rightRect, radius); g.DrawPath(border, rpp); }
+        DrawText(g, "声音最后去哪里", _fCardCaption, Color.FromArgb(137, 116, 91), rx + leftPad, ry + (compact ? 10f : 15f));
+        var iconRect = new RectangleF(rx + (compact ? 18f : 20f), ry + (compact ? 49f : 66f), 44f, 44f);
         using (var ip = UiPaint.Round(iconRect, 14f))
         using (var ib = new SolidBrush(_outputIconBg)) g.FillPath(ib, ip);
         PaintSpeaker(g, iconRect, _outputIconColor);
-        DrawText(g, _outputTitle, _fOutputTitle, Ink, rx + 79f, y + 55f);
+        DrawText(g, _outputTitle, _fOutputTitle, Ink, rx + 79f, ry + (compact ? 37f : 55f));
         using (var cfb = new SolidBrush(Color.FromArgb(88, 119, 112)))
         using (var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None })
-            g.DrawString(_outputCaption, _fOutputCaption, cfb, new RectangleF(rx + 79f, y + 82f, rightW - 94f, 52f), sf);
+            g.DrawString(_outputCaption, compact ? _fOutputCaptionCompact : _fOutputCaption, cfb, new RectangleF(rx + 79f, ry + (compact ? 59f : 82f), rightW - 94f, compact ? 48f : 52f), sf);
 
-        float footerY = h - 32f;
+        float footerY = h - (compact ? 24f : 32f);
         using (var lockPen = new Pen(Color.FromArgb(104, 139, 131), 1.45f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
             using var lockBody = UiPaint.Round(new RectangleF(x + 1f, footerY + 6.5f, 10f, 8f), 2.1f);

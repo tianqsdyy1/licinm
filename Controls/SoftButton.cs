@@ -24,6 +24,11 @@ internal static class UiPaint
     }
 }
 
+public static class UiScale
+{
+    public static float Zoom { get; set; } = 1f;
+}
+
 public sealed class SoftButton : Button
 {
     private bool _hover;
@@ -62,7 +67,7 @@ public sealed class SoftButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        float s = DeviceDpi / 96f;
+        float s = DeviceDpi / 96f * UiScale.Zoom;
         g.Clear(BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -107,7 +112,7 @@ public sealed class SoftButton : Button
     private const float ISGN = 0.5f;
 
     /// <summary>
-    /// 刷新图标用矢量笔画和实心箭头直接绘制，保持圆环居中、箭头贴合圆环，避免低分辨率位图采样显得偏斜。
+    /// 刷新图标用矢量笔画和实心箭头直接绘制，保持圆环居中、箭头贴合圆环，任意缩放都不会被位图采样拉歪。
     /// </summary>
     private static void DrawRefreshMark(Graphics g, float x, float y, float size, Brush brush)
     {
