@@ -75,6 +75,31 @@
 - 从 v1.1.0 或更早的文件夹版迁移时，请先退出旧程序，把 `licinm.exe` 放到单独的普通可写文件夹运行，不要与旧版依赖文件混放。之后更新器可在原路径替换同一个单文件。
 - 可在 PowerShell 检查 `icacls .\licinm.exe`，正常产物不应带 `Low Mandatory Level`。若以低完整性权限启动，程序不能写回正常用户注册表或注册托盘图标，界面会给出提示。
 
+## 卸载
+
+licinm 是便携单文件，没有安装程序、系统服务、驱动、计划任务或控制面板卸载项，也不会写入 `Program Files`。按下面步骤即可卸载干净：
+
+1. **彻底退出程序**：在主界面点「退出 licinm」，或右键任务栏托盘里的 licinm 图标选择退出。只点窗口右上角关闭按钮只是隐藏到托盘，程序仍在运行。退出后可在任务管理器或 PowerShell 的 `Get-Process licinm` 确认没有实例。
+2. **关闭随电脑启动**：退出前先在左侧把「随电脑启动」关掉，程序会删除自己的启动项。如果已删除程序或无法再打开，可手动只删除 licinm 的值：
+
+   ```powershell
+   Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'licinm' -ErrorAction SilentlyContinue
+   ```
+
+   这只删除当前用户下名为 `licinm` 的启动值，不影响其他程序。不关闭它会残留一条指向已删除 EXE 的登录启动命令。
+3. **删除程序本身**：删除你保存的 `licinm.exe`，以及下载的 `licinm.exe.sha256`。如果当初为它建了专用文件夹，直接删除整个文件夹；若目录里还有更新留下的 `licinm.exe.previous` 或 `licinm.exe.update-new`，也一并删除。不要删除共用目录中的其他文件。不知道程序放在哪时，可在退出前运行 `(Get-Process licinm).Path` 查看实际路径。
+4. **可选：删除本机数据**：确认程序已退出后，删除 `%LOCALAPPDATA%\licinm\` 会清除 `settings.json`（包括已记住的设备）、`Logs\` 诊断日志和 `Updates\` 更新缓存，下次安装会回到全新配置。若日志或设置在受限环境中曾回退到 `%TEMP%\licinm\`，也一并删除即可：
+
+   ```powershell
+   Remove-Item -LiteralPath "$env:LOCALAPPDATA\licinm" -Recurse -Force -ErrorAction SilentlyContinue
+   Remove-Item -LiteralPath (Join-Path $env:TEMP 'licinm') -Recurse -Force -ErrorAction SilentlyContinue
+   ```
+
+   这些设置和日志删除后无法恢复；只想保留偏好时跳过这一步即可。
+5. **可选：清理运行时解包缓存**：单文件 EXE 运行时会把自带运行时解压到 `%TEMP%\.net\licinm\`。退出后可运行 `Remove-Item -LiteralPath (Join-Path $env:TEMP '.net\licinm') -Recurse -Force -ErrorAction SilentlyContinue` 回收空间；它只影响 licinm 的解包缓存，下次运行会重新生成，不删也不影响卸载。
+
+托盘图标退出后消失，若 Explorer 仍短暂显示旧图标属于缓存。完成前两步并删除 EXE 后，licinm 不会驻留、开机自启或继续占用音频连接。
+
 ## 验证范围与已知边界
 
 - 真实蓝牙手机、默认音频输出、实际回环电平和自动无声唤醒的验证来自 v1.1.0、v1.2.0 的实机测试及早期版本；v1.2.1 只调整了首次偏好和刷新图标，没有改动音频或恢复逻辑。v1.1.0 曾以每 20 ms 采样 45 秒、随后 120 秒播放与交还操作验证工作集峰值约 40.91 MiB；单文件版因自带解包运行时有不同的私有内存数值，上述数字不是所有版本的硬性上限，也不是 v1.2.1 的重新实测值。
