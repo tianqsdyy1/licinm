@@ -11,8 +11,8 @@
     <RootNamespace>licinm</RootNamespace>
     <ApplicationIcon>Assets\licinm.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.2.0</Version>
-    <FileVersion>1.2.0.0</FileVersion>
+    <Version>1.2.1</Version>
+    <FileVersion>1.2.1.0</FileVersion>
     <Product>licinm</Product>
     <Description>把手机的声音，稳稳接到电脑上。</Description>
     <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>

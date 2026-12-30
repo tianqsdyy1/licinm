@@ -106,6 +106,32 @@ public sealed class SoftButton : Button
 
     private const float ISGN = 0.5f;
 
+    /// <summary>
+    /// 刷新图标用矢量笔画和实心箭头直接绘制，保持圆环居中、箭头贴合圆环，避免低分辨率位图采样显得偏斜。
+    /// </summary>
+    private static void DrawRefreshMark(Graphics g, float x, float y, float size, Brush brush)
+    {
+        var saved = g.Save();
+        try
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            float stroke = Math.Max(1.6f, size * 0.108f);
+            float radius = size / 2f - 1.03f;
+            float cx = x + size / 2f, cy = y + size / 2f;
+            using var pen = new Pen(brush, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(pen, cx - radius, cy - radius, radius * 2f, radius * 2f, -94f, 264f);
+            float u = size / 18f;
+            g.FillPolygon(brush, new[]
+            {
+                new PointF(x + 1.15f * u, y + 1.40f * u),
+                new PointF(x + 1.15f * u, y + 6.65f * u),
+                new PointF(x + 8.20f * u, y + 3.20f * u)
+            });
+        }
+        finally { g.Restore(saved); }
+    }
+
     private static void DrawIcon(Graphics g, string icon, float x, float y, float size, Pen pen, Brush brush)
     {
         float c = size / 2f;
@@ -130,8 +156,7 @@ public sealed class SoftButton : Button
                 }
                 break;
             case "refresh":
-                g.DrawArc(pen, x + size * .12f, y + size * .12f, size * .76f, size * .76f, -50, 285);
-                g.DrawLines(pen, new[] { new PointF(x + size * .77f, y + size * .08f), new PointF(x + size * .85f, y + size * .33f), new PointF(x + size * .60f, y + size * .36f) });
+                DrawRefreshMark(g, x, y, size, brush);
                 break;
             case "sparkle":
                 g.DrawLine(pen, x + size * .3f, y + size * .16f, x + size * .3f, y + size * .72f);

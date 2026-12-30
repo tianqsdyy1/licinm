@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace licinm.Services;
 
@@ -12,10 +13,13 @@ public sealed class AppSettings
     public bool AutoTakeOverOnStartup { get; set; }
     public bool StartWithWindows { get; set; }
     public bool CloseToTray { get; set; } = true;
-    public bool AutoRepairSilence { get; set; } = true;
+    public bool AutoRepairSilence { get; set; }
     public bool PeriodicUpdateCheck { get; set; } = true;
-    public bool AutoUpdate { get; set; } = true;
+    public bool AutoUpdate { get; set; }
     public DateTimeOffset? LastUpdateCheckUtc { get; set; }
+
+    [JsonIgnore]
+    public bool IsNewProfile { get; set; }
 }
 
 public static class SettingsStore
@@ -35,6 +39,7 @@ public static class SettingsStore
         {
             if (File.Exists(FilePath))
                 return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath, Encoding.UTF8), JsonOptions) ?? new AppSettings();
+            return new AppSettings { IsNewProfile = true };
         }
         catch (Exception ex)
         {

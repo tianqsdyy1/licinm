@@ -144,9 +144,19 @@ public sealed class MainWindow : Form
         _autoTakeToggle.Checked = _settings.AutoTakeOverOnStartup;
         _periodicUpdateToggle.Checked = _settings.PeriodicUpdateCheck;
         _autoUpdateToggle.Checked = _settings.AutoUpdate;
-        bool startupRegistered = StartupRegistration.IsEnabled();
-        _startupToggle.Checked = startupRegistered;
-        _settings.StartWithWindows = startupRegistered;
+        if (_settings.IsNewProfile)
+        {
+            _startupToggle.Checked = false;
+            _settings.StartWithWindows = false;
+            if (StartupRegistration.IsEnabled() && !StartupRegistration.TrySetEnabled(false, out var startupError))
+                Log.Write("Fresh profile could not clear existing autostart: " + startupError);
+        }
+        else
+        {
+            bool startupRegistered = StartupRegistration.IsEnabled();
+            _startupToggle.Checked = startupRegistered;
+            _settings.StartWithWindows = startupRegistered;
+        }
         _settingsReady = true;
 
         _service.DevicesChanged += OnDevicesChanged;
