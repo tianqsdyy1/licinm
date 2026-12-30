@@ -9,19 +9,27 @@ namespace licinm;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
+        int? helperExit = UpdateInstaller.RunApplyIfRequested(args);
+        if (helperExit.HasValue) return helperExit.Value;
         using var startupTrim = WorkingSetTrim.BeginStartupGuard();
         ApplicationConfiguration.Initialize();
         using var context = new LicinmContext(args);
         if (context.ShouldRun) Application.Run(context);
+        return 0;
     }
 }
 
 public sealed class LicinmContext : ApplicationContext
 {
+#if LICINM_TESTING
+    private const string InstanceMutexName = @"Local\licinm.AudioBridge.SingleInstance.test";
+    private const string ShowEventName = @"Local\licinm.AudioBridge.Show.test";
+#else
     private const string InstanceMutexName = @"Local\licinm.AudioBridge.SingleInstance.v1";
     private const string ShowEventName = @"Local\licinm.AudioBridge.Show.v1";
+#endif
 
     private readonly Control _uiAnchor;
     private readonly SynchronizationContext _uiContext;
@@ -29,6 +37,7 @@ public sealed class LicinmContext : ApplicationContext
     private AppSettings _settings = new();
     private MainWindow? _window;
     private TrayIcon? _tray;
+    private UpdateService? _updater;
     private Mutex? _instanceMutex;
     private EventWaitHandle? _showEvent;
     private RegisteredWaitHandle? _showRegistration;
@@ -71,12 +80,15 @@ public sealed class LicinmContext : ApplicationContext
             TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("Unobserved task exception: " + e.Exception); e.SetObserved(); };
             _settings = SettingsStore.Load();
             _service = new PlaybackService(_uiContext) { AutoRepairSilence = _settings.AutoRepairSilence };
-            _window = new MainWindow(_service, _settings);
+            _updater = new UpdateService(_settings);
+            _window = new MainWindow(_service, _settings, _updater);
             _tray = new TrayIcon();
             _window.HideToTrayRequested += OnHideToTrayNotice;
             _window.ExitRequested += BeginExit;
             _service.StatusChanged += OnPlaybackStatusChanged;
             _service.DevicesChanged += OnPlaybackDevicesChanged;
+            _updater.StatusChanged += OnUpdateStatusChanged;
+            _updater.RestartRequested += OnUpdateRestartRequested;
             _tray.ShowRequested += () => PostToUi(ShowMainWindow);
             _tray.ToggleRequested += () => PostToUi(() => _ = ToggleFromTrayAsync());
             _tray.LogRequested += () => PostToUi(OpenLogsFromTray);
@@ -84,6 +96,7 @@ public sealed class LicinmContext : ApplicationContext
             ShouldRun = true;
             Log.Write(startHidden ? "Started quietly in the tray." : "Started with the main window.");
             UpdateTrayState(_service.Current);
+            _updater.Start();
             _ = InitializeAsync(startHidden);
         }
         catch (Exception ex)
@@ -276,6 +289,38 @@ public sealed class LicinmContext : ApplicationContext
         _tray.UpdateStatus(status, available, _service.ManualHandbackLocked);
     }
 
+    private void OnUpdateStatusChanged(UpdateStatus status)
+    {
+        if (_exiting) return;
+        PostToUi(() => HandleUpdateStatus(status));
+    }
+
+    private void HandleUpdateStatus(UpdateStatus status)
+    {
+        if (_exiting || _window == null) return;
+        if (!_window.Visible && status.Phase == UpdatePhase.Available && !_settings.AutoUpdate)
+            _tray?.ShowNotice("发现 licinm 新版本", status.Message + "。打开托盘里的 licinm 即可安装。");
+    }
+
+    private void OnUpdateRestartRequested(string downloadedExe)
+    {
+        if (_exiting) return;
+        PostToUi(() =>
+        {
+            if (_exiting || _window == null) return;
+            bool restartHidden = !_window.Visible || _window.WindowState == FormWindowState.Minimized;
+            if (!UpdateInstaller.TryLaunch(downloadedExe, restartHidden, out string error))
+            {
+                _updater?.ReportRestartFailure(error);
+                return;
+            }
+            Log.Write("Updater: exiting the current version to finish the update.");
+            _settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
+            SettingsStore.Save(_settings);
+            BeginExit();
+        });
+    }
+
     private void HandleUiException(Exception ex)
     {
         Log.Write("Unhandled UI exception: " + ex);
@@ -295,6 +340,13 @@ public sealed class LicinmContext : ApplicationContext
         if (_exiting) return;
         _exiting = true;
         Log.Write("Exit requested.");
+        if (_updater != null)
+        {
+            _updater.StatusChanged -= OnUpdateStatusChanged;
+            _updater.RestartRequested -= OnUpdateRestartRequested;
+            try { _updater.Dispose(); } catch { }
+        }
+        _updater = null;
         try { _tray?.Dispose(); } catch { }
         _tray = null;
         try

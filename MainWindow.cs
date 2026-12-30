@@ -21,21 +21,27 @@ public sealed class MainWindow : Form
     private static readonly Color WarningInk = Color.FromArgb(154, 72, 47);
     private static readonly Color DarkAction = Color.FromArgb(20, 89, 86);
     private static readonly Color WarmAction = Color.FromArgb(255, 208, 160);
+    private static readonly Color UpdatePanel = Color.FromArgb(255, 253, 247);
 
+    /// <summary>界面刷新所需的音频服务和用户偏好；窗口不拥有它们，由 App 统一释放。</summary>
     private readonly PlaybackService _service;
     private readonly AppSettings _settings;
+    private readonly UpdateService _updater;
     private readonly DevicePicker _devicePicker = new();
     private readonly SoftButton _refreshButton = new();
     private readonly SoftButton _primaryButton = new();
     private readonly SoftButton _secondaryButton = new();
     private readonly SoftButton _logsButton = new();
     private readonly SoftButton _exitButton = new();
+    private readonly SoftButton _updateButton = new();
     private readonly SoftButton _minimizeButton = new();
-    private readonly SoftButton _maximizeButton = new();
     private readonly SoftButton _closeButton = new();
+    /// <summary>侧栏的五个开关都是自绘 SoftToggle；要改文案、尺寸或配色，请看 Controls/SoftToggle.cs 和 ConfigureToggle。</summary>
     private readonly SoftToggle _autoRepairToggle = new();
     private readonly SoftToggle _autoTakeToggle = new();
     private readonly SoftToggle _startupToggle = new();
+    private readonly SoftToggle _periodicUpdateToggle = new();
+    private readonly SoftToggle _autoUpdateToggle = new();
     private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 55 };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<string> _rosterIds = new();
@@ -60,6 +66,7 @@ public sealed class MainWindow : Form
     private readonly Font _fUnit = new("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fOutputCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fFooter = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
+    private readonly Font _fUpdateText = new("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font _fTagline = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);
 
     private LinkStatus _status;
@@ -74,9 +81,8 @@ public sealed class MainWindow : Form
     private bool _closeNoticeShown;
     private bool _restrictedNoticeShown;
     private bool _suppressSelection;
-    private bool _maximized;
-    private Rectangle _normalBounds;
     private string? _detailOverride;
+    private UpdateStatus _updateStatus;
 
     private Color _chipBg;
     private Color _chipFg;
@@ -99,15 +105,25 @@ public sealed class MainWindow : Form
     private float _meterLevel;
     private double _lastAnimSeconds;
 
-    public MainWindow(PlaybackService service, AppSettings settings)
+    // 布局约定：窗口是固定尺寸的工具面板，不再按工作区取舍大小、不提供拖拽缩放或最大化。
+    // 所有坐标和字号均以 96 DPI 的逻辑像素书写，只有 P(...) 在交给 WinForms 前换算成物理像素；
+    // GDI+ 的画笔仍用逻辑坐标，所以改设计稿时应同时检查 LayoutControls（控件位置）和 Paint*（自绘部分）。
+    private const int DesignWidth = 1100;
+    private const int DesignHeight = 780;
+    private const int RailWidth = 300;
+
+    public MainWindow(PlaybackService service, AppSettings settings, UpdateService updater)
     {
         _service = service;
         _settings = settings;
+        _updater = updater;
+        _updateStatus = updater.Current;
         _fOutputTitle = new Font("Microsoft YaHei UI", _outputTitleSize, FontStyle.Bold, GraphicsUnit.Pixel);
         _status = _service.Current;
         Text = "licinm";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
+        MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Paper;
         DoubleBuffered = true;
@@ -120,11 +136,14 @@ public sealed class MainWindow : Form
         catch { }
         BuildControls();
         _ = Handle;
-        FitToWorkArea();
+        ClientSize = new Size(P(DesignWidth), P(DesignHeight));
+        LayoutControls();
 
         _settingsReady = false;
         _autoRepairToggle.Checked = _settings.AutoRepairSilence;
         _autoTakeToggle.Checked = _settings.AutoTakeOverOnStartup;
+        _periodicUpdateToggle.Checked = _settings.PeriodicUpdateCheck;
+        _autoUpdateToggle.Checked = _settings.AutoUpdate;
         bool startupRegistered = StartupRegistration.IsEnabled();
         _startupToggle.Checked = startupRegistered;
         _settings.StartWithWindows = startupRegistered;
@@ -132,6 +151,7 @@ public sealed class MainWindow : Form
 
         _service.DevicesChanged += OnDevicesChanged;
         _service.StatusChanged += OnStatusChanged;
+        _updater.StatusChanged += OnUpdateStatusChanged;
         _animTimer.Tick += OnAnimationTick;
         _lastAnimSeconds = _clock.Elapsed.TotalSeconds;
         UpdateDeviceRoster();
@@ -171,6 +191,8 @@ public sealed class MainWindow : Form
         _secondaryButton.DisabledTextColor = Color.FromArgb(152, 165, 155);
         _secondaryButton.Click += OnSecondaryClick;
 
+        ConfigureUpdateButton();
+
         ConfigureRailButton(_logsButton, "OpenLogsButton", "运行日志", "folder", "打开运行日志", false);
         _logsButton.Click += OnOpenLogsClick;
         ConfigureRailButton(_exitButton, "ExitButton", "退出 licinm", "exit", "退出 licinm", false);
@@ -178,8 +200,6 @@ public sealed class MainWindow : Form
 
         ConfigureWindowButton(_minimizeButton, "MinimizeButton", "最小化", "minimize");
         _minimizeButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
-        ConfigureWindowButton(_maximizeButton, "MaximizeButton", "最大化", "maximize");
-        _maximizeButton.Click += (_, _) => ToggleMaximize();
         ConfigureWindowButton(_closeButton, "CloseButton", "关闭到托盘", "close");
         _closeButton.HoverFillColor = Color.FromArgb(247, 220, 210);
         _closeButton.PressedFillColor = Color.FromArgb(242, 199, 184);
@@ -188,11 +208,35 @@ public sealed class MainWindow : Form
         ConfigureToggle(_autoRepairToggle, "AutoRepairToggle", "自动修复无声", "卡住时唤醒音频通道");
         ConfigureToggle(_autoTakeToggle, "AutoTakeToggle", "接管上次的手机", "打开 licinm 时自动连接");
         ConfigureToggle(_startupToggle, "StartupToggle", "随电脑启动", "登录后安静驻留托盘");
+        ConfigureToggle(_periodicUpdateToggle, "PeriodicUpdateToggle", "定期检查更新", "每 24 小时看一次发布页");
+        ConfigureToggle(_autoUpdateToggle, "AutoUpdateToggle", "自动更新", "发现新版后自动下载安装");
         _autoRepairToggle.CheckedChanged += OnPreferenceChanged;
         _autoTakeToggle.CheckedChanged += OnPreferenceChanged;
         _startupToggle.CheckedChanged += OnPreferenceChanged;
+        _periodicUpdateToggle.CheckedChanged += OnPreferenceChanged;
+        _autoUpdateToggle.CheckedChanged += OnPreferenceChanged;
 
-        Controls.AddRange(new Control[] { _devicePicker, _refreshButton, _logsButton, _exitButton, _primaryButton, _secondaryButton, _minimizeButton, _maximizeButton, _closeButton, _autoRepairToggle, _autoTakeToggle, _startupToggle });
+        // 这里是 WinForms 真实子控件清单。画在窗口上的按钮文字、声波、卡片和小图标不是子控件，
+        // 它们由 OnPaint 体系直接绘制；重新设计时请把这两类位置一起改，否则可点击区会与外观错位。
+        Controls.AddRange(new Control[] { _devicePicker, _refreshButton, _logsButton, _exitButton, _primaryButton, _secondaryButton, _updateButton, _minimizeButton, _closeButton, _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle });
+    }
+
+    private void ConfigureUpdateButton()
+    {
+        _updateButton.Name = "UpdateButton";
+        _updateButton.AccessibleName = "检查或安装更新";
+        _updateButton.Text = "检查更新";
+        _updateButton.Icon = "refresh";
+        _updateButton.IconSize = 15f;
+        _updateButton.Radius = 11;
+        _updateButton.FillColor = DarkAction;
+        _updateButton.HoverFillColor = Color.FromArgb(27, 111, 106);
+        _updateButton.PressedFillColor = Color.FromArgb(17, 77, 75);
+        _updateButton.TextColor = Color.White;
+        _updateButton.BackColor = UpdatePanel;
+        _updateButton.DisabledFillColor = Color.FromArgb(184, 201, 192);
+        _updateButton.DisabledTextColor = Color.FromArgb(244, 248, 242);
+        _updateButton.Click += OnUpdateClick;
     }
 
     private static void ConfigureRailButton(SoftButton b, string name, string text, string icon, string accessible, bool square)
@@ -241,6 +285,7 @@ public sealed class MainWindow : Form
         b.TabStop = false;
     }
 
+    /// <summary>五个偏好开关的配色在这里统一设置；开关形状、胶囊位置和文字排版在 Controls/SoftToggle.cs。</summary>
     private void ConfigureToggle(SoftToggle t, string name, string title, string hint)
     {
         t.Name = name;
@@ -254,47 +299,57 @@ public sealed class MainWindow : Form
 
     private int P(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
 
-    private void FitToWorkArea()
-    {
-        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
-        int width = Math.Min(P(1100), Math.Max(P(940), area.Width - P(24)));
-        int height = Math.Min(P(780), Math.Max(P(664), area.Height - P(24)));
-        MinimumSize = new Size(P(940), P(660));
-        Bounds = new Rectangle(area.Left + Math.Max(0, (area.Width - width) / 2), area.Top + Math.Max(0, (area.Height - height) / 2), width, height);
-        LayoutControls();
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        LayoutControls();
-        Invalidate();
-    }
-
+    /// <summary>
+    /// 唯一的 WinForms 控件布局。改窗口设计时先改 DesignWidth/DesignHeight，再改这里各控件矩形；
+    /// 自绘内容在 PaintRail、PaintMain、PaintCards、PaintUpdatePanel 中按同一套逻辑坐标绘制。
+    /// 固定窗口仍保留 DPI 换算，文字和点击区不会在高分屏上错位。
+    /// </summary>
     private void LayoutControls()
     {
         if (_devicePicker == null || !IsHandleCreated) return;
-        int w = ClientSize.Width, h = ClientSize.Height;
-        if (w <= 0 || h <= 0) return;
+        int w = ClientSize.Width;
+        if (w <= 0) return;
         _devicePicker.Bounds = new Rectangle(P(28), P(228), P(200), P(42));
         _refreshButton.Bounds = new Rectangle(P(236), P(228), P(40), P(42));
-        int toggleY = h - P(260);
-        _autoRepairToggle.Bounds = new Rectangle(P(20), toggleY, P(260), P(52));
-        _autoTakeToggle.Bounds = new Rectangle(P(20), toggleY + P(54), P(260), P(52));
-        _startupToggle.Bounds = new Rectangle(P(20), toggleY + P(108), P(260), P(52));
-        int railButtonY = h - P(83);
+
+        // 侧栏五个开关从 y=370 起，每行 44 高、步距 48；PaintRail 中的「偏好」标题也按这个起点画。
+        int toggleTop = P(RailToggleTop);
+        SoftToggle[] toggles = { _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle };
+        for (int i = 0; i < toggles.Length; i++)
+            toggles[i].Bounds = new Rectangle(P(20), toggleTop + P(RailToggleStride * i), P(260), P(RailToggleHeight));
+
+        int railButtonY = P(DesignHeight - 83);
         _logsButton.Bounds = new Rectangle(P(24), railButtonY, P(125), P(38));
         _exitButton.Bounds = new Rectangle(P(151), railButtonY, P(125), P(38));
+
         int winY = P(20), bw = P(38), bh = P(34);
-        int winStart = w - P(40) - bw * 3;
+        int winStart = w - P(40) - bw * 2;
         _minimizeButton.Bounds = new Rectangle(winStart, winY, bw, bh);
-        _maximizeButton.Bounds = new Rectangle(winStart + bw, winY, bw, bh);
-        _closeButton.Bounds = new Rectangle(winStart + bw * 2, winY, bw, bh);
+        _closeButton.Bounds = new Rectangle(winStart + bw, winY, bw, bh);
+
         int stageY = StageTop(null);
         int actionsY = P(stageY + StageHeightFor(CountDetailLines(null)) + 19);
         int mainX = P(338);
         _primaryButton.Bounds = new Rectangle(mainX, actionsY, P(200), P(46));
         _secondaryButton.Bounds = new Rectangle(mainX + P(218), actionsY, P(156), P(46));
+
+        var updateRect = UpdatePanelRect(null);
+        _updateButton.Bounds = new Rectangle(P(updateRect.Right - 142f), P(updateRect.Y + (updateRect.Height - 38f) / 2f), P(124), P(38));
+    }
+
+    // 以下是固定设计稿的共用坐标。改侧栏偏好区高度或卡片下方更新条时，让 LayoutControls 和绘制共用常量，避免漂移。
+    private const float RailToggleTop = 370f;
+    private const float RailToggleHeight = 44f;
+    private const float RailToggleStride = 48f;
+    private const float UpdatePanelHeight = 72f;
+
+    private RectangleF UpdatePanelRect(Graphics? g)
+    {
+        float x = RailWidth + 38f;
+        float width = DesignWidth - RailWidth - 76f;
+        int stageY = StageTop(g);
+        float y = stageY + StageHeightFor(CountDetailLines(g)) + 86 + 139 + 16;
+        return new RectangleF(x, y, width, UpdatePanelHeight);
     }
 
     private int StageTop(Graphics? g) => 162 + (CountDetailLines(g) - 1) * 21;
@@ -499,12 +554,100 @@ public sealed class MainWindow : Form
                 }
                 else _settings.StartWithWindows = wanted;
             }
+            else if (ReferenceEquals(sender, _periodicUpdateToggle))
+            {
+                _settings.PeriodicUpdateCheck = _periodicUpdateToggle.Checked;
+                _updater.Configure();
+            }
+            else if (ReferenceEquals(sender, _autoUpdateToggle))
+            {
+                _settings.AutoUpdate = _autoUpdateToggle.Checked;
+                _updater.Configure();
+            }
             SettingsStore.Save(_settings);
         }
         catch (Exception ex)
         {
             Log.Write("Preference change failed: " + ex);
         }
+    }
+
+    private async void OnUpdateClick(object? sender, EventArgs e)
+    {
+        if (_updateStatus.Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.ReadyToRestart) return;
+        try
+        {
+            if (_updater.CanDownloadPending)
+            {
+                Log.Write("User requested downloading the available update.");
+                await _updater.DownloadAndApplyAsync();
+            }
+            else
+            {
+                Log.Write("User requested an update check from the window.");
+                await _updater.CheckNowAsync(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Manual update action failed: " + ex);
+        }
+    }
+
+    private void OnUpdateStatusChanged(UpdateStatus status)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => ApplyUpdateStatus(status)); }
+            catch (InvalidOperationException) { }
+            return;
+        }
+        ApplyUpdateStatus(status);
+    }
+
+    private void ApplyUpdateStatus(UpdateStatus status)
+    {
+        if (IsDisposed) return;
+        _updateStatus = status;
+        UpdateUpdateButton();
+        var r = UpdatePanelRect(null);
+        Invalidate(new Rectangle(P(r.X), P(r.Y), P(r.Width), P(r.Height)));
+    }
+
+    /// <summary>
+    /// 更新按钮的四个外观：文字、图标、可用状态、配色。状态机在 Services/UpdateService.cs，
+    /// 这里只把状态翻译成界面，不自己发起计时或改写下载逻辑。
+    /// </summary>
+    private void UpdateUpdateButton()
+    {
+        string text;
+        string icon;
+        bool enabled = true;
+        switch (_updateStatus.Phase)
+        {
+            case UpdatePhase.Checking:
+                text = "正在检查…"; icon = "refresh"; enabled = false; break;
+            case UpdatePhase.Available:
+                if (_settings.AutoUpdate) { text = "准备更新…"; icon = "download"; enabled = false; }
+                else { text = "下载并更新"; icon = "download"; }
+                break;
+            case UpdatePhase.Downloading:
+                text = "正在下载…"; icon = "download"; enabled = false; break;
+            case UpdatePhase.ReadyToRestart:
+                text = "正在更新…"; icon = "download"; enabled = false; break;
+            case UpdatePhase.Failed when _updater.CanDownloadPending:
+                text = "重试更新"; icon = "download"; break;
+            case UpdatePhase.Failed:
+                text = "重新检查"; icon = "refresh"; break;
+            default:
+                text = "检查更新"; icon = "refresh"; break;
+        }
+        _updateButton.Text = text;
+        _updateButton.AccessibleName = text;
+        _updateButton.Icon = icon;
+        _updateButton.Enabled = enabled;
+        _updateButton.Invalidate();
     }
 
     private void OnOpenLogsClick(object? sender, EventArgs e)
@@ -515,26 +658,6 @@ public sealed class MainWindow : Form
             Log.Write("Could not open log folder: " + ex.Message);
             MessageBox.Show(this, "没有成功打开日志文件夹。\n" + Log.FilePath, "licinm", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-    }
-
-    private void ToggleMaximize()
-    {
-        if (!_maximized)
-        {
-            _normalBounds = Bounds;
-            MaximizedBounds = Screen.FromControl(this).WorkingArea;
-            WindowState = FormWindowState.Maximized;
-            _maximized = true;
-        }
-        else
-        {
-            WindowState = FormWindowState.Normal;
-            Bounds = _normalBounds;
-            _maximized = false;
-        }
-        _maximizeButton.Icon = _maximized ? "restore" : "maximize";
-        _maximizeButton.AccessibleName = _maximized ? "还原窗口" : "最大化";
-        _maximizeButton.Invalidate();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -717,30 +840,30 @@ public sealed class MainWindow : Form
             case LinkState.Released when _service.ManualHandbackLocked:
                 _outputTitle = "已暂停自动接管"; _outputCaption = "再次点「接管手机音频」\n或重启 licinm 后恢复。"; neutral = true; break;
             case LinkState.Released:
-                _outputTitle = "等待接通"; _outputCaption = "接通后，声音会跟随电脑当前的默认扬声器。"; break;
+                _outputTitle = "等待接通"; _outputCaption = "接通后，声音会跟随\n电脑当前的默认扬声器。"; break;
             case LinkState.Connecting:
-                _outputTitle = "正在准备输出…"; _outputCaption = "接通后会自动跟随电脑当前的默认播放设备。"; break;
+                _outputTitle = "正在准备输出…"; _outputCaption = "接通后会自动跟随\n电脑当前的默认播放设备。"; break;
             case LinkState.Playing:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "正在送往电脑" : s.OutputName!;
-                _outputCaption = string.IsNullOrWhiteSpace(s.OutputName) ? "声音已经到达，正在确认去向。" : "声音正在由这台设备播放。"; break;
+                _outputCaption = string.IsNullOrWhiteSpace(s.OutputName) ? "声音已经到达，\n正在确认去向。" : "声音正在由这台设备播放。"; break;
             case LinkState.Repairing:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "正在唤醒音频通道" : s.OutputName!;
-                _outputCaption = "只轻推这一路音频，不改系统音量，也不换设备。"; break;
+                _outputCaption = "只轻推这一路音频，\n不改系统音量，也不换设备。"; break;
             case LinkState.NeedsAttention when s.LoopbackMuted:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "电脑当前的输出设备" : s.OutputName!;
-                _outputCaption = "这一路在系统音量合成器里被静音。取消静音即可恢复，licinm 不会改掉你手动的静音。"; warning = true; break;
+                _outputCaption = "这一路被系统静音了。\n取消静音即可恢复；\nlicinm 不会替你取消。"; warning = true; break;
             case LinkState.NeedsAttention:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "电脑当前的输出设备" : s.OutputName!;
-                _outputCaption = "通道显示已打开，实际输出却一直是静音。\n手机可能已暂停播放，或仍在使用扬声器。"; warning = true; break;
+                _outputCaption = "实际输出是静音。\n请确认手机正在播放，\n并将声音切回蓝牙。"; warning = true; break;
             case LinkState.WaitingForSound:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "等待声音" : s.OutputName!;
-                _outputCaption = string.IsNullOrWhiteSpace(s.OutputName) ? "通道已经打开，声音抵达后就知道它会去哪里。" : "通道已经打开，声音一到达就会从这台设备播放。"; break;
+                _outputCaption = string.IsNullOrWhiteSpace(s.OutputName) ? "通道已经打开，\n声音一到达，就有去处。" : "通道已经打开，\n声音到达后将从这台设备播放。"; break;
             case LinkState.Reconnecting:
-                _outputTitle = "等待手机回来"; _outputCaption = "连接恢复后，会继续送往电脑当前的输出设备。"; neutral = true; break;
+                _outputTitle = "等待手机回来"; _outputCaption = "连接恢复后，会继续送往\n电脑当前的输出设备。"; neutral = true; break;
             case LinkState.Cooldown:
-                _outputTitle = "暂时没有接通"; _outputCaption = "手机先留在身边。你回来使用电脑时，licinm 会自动再试着接上。"; neutral = true; break;
+                _outputTitle = "暂时没有接通"; _outputCaption = "手机先留在身边。\n你回来使用电脑时，\nlicinm 会自动再试着接上。"; neutral = true; break;
             default:
-                _outputTitle = "已交还手机"; _outputCaption = "手机声音留在手机上，直到你再次接管。"; neutral = true; break;
+                _outputTitle = "已交还手机"; _outputCaption = "手机声音留在手机上，\n直到你再次接管。"; neutral = true; break;
         }
         if (warning)
         {
@@ -807,6 +930,7 @@ public sealed class MainWindow : Form
         _secondaryButton.Icon = icon;
         _secondaryButton.Enabled = enabled && !_secondaryRunning;
         _secondaryButton.Invalidate();
+        UpdateUpdateButton();
     }
 
     private void OnAnimationTick(object? sender, EventArgs e)
@@ -852,6 +976,42 @@ public sealed class MainWindow : Form
         double db = 20 * Math.Log10(peak);
         if (db < -60) return "—";
         return db.ToString("0.0", CultureInfo.InvariantCulture);
+    }
+
+    private bool _shapingCorners;
+
+    private void RefreshWindowCorners()
+    {
+        if (_shapingCorners || !IsHandleCreated) return;
+        _shapingCorners = true;
+        try { WindowCorners.Apply(Handle, ClientSize.Width, ClientSize.Height, P(12)); }
+        finally { _shapingCorners = false; }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        RefreshWindowCorners();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        RefreshWindowCorners();
+    }
+
+    /// <summary>
+    /// 自绘无边框窗体不再由系统提供标题栏拖动。把绘制区域的点击命中交给系统的标题栏行为；
+    /// 按钮、开关和设备选择器等真实子控件仍各自处理点击，不会被这里抢走。
+    /// </summary>
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCHITTEST = 0x0084;
+        const int HTCLIENT = 1;
+        const int HTCAPTION = 2;
+        base.WndProc(ref m);
+        if (m.Msg == WM_NCHITTEST && m.Result == (IntPtr)HTCLIENT)
+            m.Result = (IntPtr)HTCAPTION;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -913,7 +1073,7 @@ public sealed class MainWindow : Form
         DrawText(g, "接管哪一台", _fRailLabel, Color.FromArgb(184, 211, 202), 28f, 195f);
         DrawText(g, "在手机上播放音乐或视频，licinm 会让电脑", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 285f);
         DrawText(g, "成为它的扬声器。不需要时，随时交还。", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 306f);
-        int toggleTop = (int)(h - 260f);
+        int toggleTop = (int)RailToggleTop;
         DrawText(g, "偏好", _fRailLabel, Color.FromArgb(184, 211, 202), 28f, toggleTop - 30f);
         using (var sep = new Pen(Color.FromArgb(33, 168, 203, 190), 1f)) g.DrawLine(sep, 28f, h - 92f, 272f, h - 92f);
         DrawText(g, _version, _fTagline, Color.FromArgb(143, 188, 180), 28f, h - 30f);
@@ -923,7 +1083,7 @@ public sealed class MainWindow : Form
     {
         float x = railW + 38f;
         float mainW = w - railW - 76f;
-        float winStart = w - 40f - 38f * 3f;
+        float winStart = w - 40f - 38f * 2f;
 
         using (var dot = new SolidBrush(Color.FromArgb(242, 151, 95))) g.FillEllipse(dot, x + 1f, 36.5f, 6f, 6f);
         DrawText(g, "此刻的声音", _fEyebrow, Color.FromArgb(65, 104, 100), x + 13f, 30f);
@@ -952,6 +1112,29 @@ public sealed class MainWindow : Form
 
         int cardsY = stageY + stageH + 86;
         PaintCards(g, x, cardsY, mainW, h);
+        PaintUpdatePanel(g, UpdatePanelRect(g));
+    }
+
+    /// <summary>
+    /// 卡片下方的更新状态条。左边两行是说明文字，右边真正的操作入口是 UpdateButton；
+    /// 这里只负责底板、标题和状态文字，不能把按钮的点击区误画成另一个按钮。
+    /// </summary>
+    private void PaintUpdatePanel(Graphics g, RectangleF rect)
+    {
+        using var path = UiPaint.Round(rect, 18f);
+        using (var fill = new SolidBrush(UpdatePanel)) g.FillPath(fill, path);
+        using (var border = new Pen(Color.FromArgb(244, 237, 222), 1f)) g.DrawPath(border, path);
+        DrawText(g, "软件更新", _fCardCaption, Color.FromArgb(96, 124, 118), rect.X + 22f, rect.Y + 11f);
+        Color color = _updateStatus.Phase switch
+        {
+            UpdatePhase.Failed => WarningInk,
+            UpdatePhase.Available or UpdatePhase.ReadyToRestart or UpdatePhase.UpToDate => PlayingInk,
+            UpdatePhase.Checking or UpdatePhase.Downloading => DarkAction,
+            _ => Ink
+        };
+        using var text = new SolidBrush(color);
+        using var format = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None };
+        g.DrawString(_updateStatus.Message, _fUpdateText, text, new RectangleF(rect.X + 22f, rect.Y + 32f, rect.Width - 180f, 36f), format);
     }
 
     private readonly record struct StageColors(Color Bg1, Color Bg2, Color Bar1, Color Bar2, Color Bar3);
@@ -1072,7 +1255,7 @@ public sealed class MainWindow : Form
         DrawText(g, _outputTitle, _fOutputTitle, Ink, rx + 79f, y + 55f);
         using (var cfb = new SolidBrush(Color.FromArgb(88, 119, 112)))
         using (var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None })
-            g.DrawString(_outputCaption, _fOutputCaption, cfb, new RectangleF(rx + 79f, y + 83f, rightW - 94f, 49f), sf);
+            g.DrawString(_outputCaption, _fOutputCaption, cfb, new RectangleF(rx + 79f, y + 82f, rightW - 94f, 52f), sf);
 
         float footerY = h - 32f;
         using (var lockPen = new Pen(Color.FromArgb(104, 139, 131), 1.45f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -1134,36 +1317,6 @@ public sealed class MainWindow : Form
         }
     }
 
-    private const int WM_NCHITTEST = 0x0084;
-    private const int WM_NCLBUTTONDBLCLK = 0x00A3;
-
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg == WM_NCHITTEST && !_maximized)
-        {
-            base.WndProc(ref m);
-            if ((int)m.Result == 1)
-            {
-                int sx = unchecked((short)(long)m.LParam);
-                int sy = unchecked((short)((long)m.LParam >> 16));
-                var pt = PointToClient(new Point(sx, sy));
-                int edge = P(6);
-                bool left = pt.X < edge, right = pt.X >= ClientSize.Width - edge, top = pt.Y < edge, bottom = pt.Y >= ClientSize.Height - edge;
-                if (top && left) { m.Result = (IntPtr)13; return; }
-                if (top && right) { m.Result = (IntPtr)14; return; }
-                if (bottom && left) { m.Result = (IntPtr)16; return; }
-                if (bottom && right) { m.Result = (IntPtr)17; return; }
-                if (left) { m.Result = (IntPtr)10; return; }
-                if (right) { m.Result = (IntPtr)11; return; }
-                if (top) { m.Result = (IntPtr)12; return; }
-                if (bottom) { m.Result = (IntPtr)15; return; }
-                if (pt.Y < P(96) && (pt.X > P(300) || pt.Y < P(100))) { m.Result = (IntPtr)2; return; }
-            }
-            return;
-        }
-        base.WndProc(ref m);
-    }
-
     protected override void Dispose(bool disposing)
     {
         if (disposing)
@@ -1173,7 +1326,8 @@ public sealed class MainWindow : Form
             foreach (var p in _barPens) { try { p.Dispose(); } catch { } }
             _service.DevicesChanged -= OnDevicesChanged;
             _service.StatusChanged -= OnStatusChanged;
-            Font[] fonts = { _fBrand, _fBrandSub, _fSlogan, _fRailLabel, _fRailHint, _fHeadline, _fDetail, _fEyebrow, _fChip, _fBadge, _fStageCaption, _fCardCaption, _fLevel, _fDb, _fUnit, _fOutputCaption, _fFooter, _fTagline, _fOutputTitle };
+            _updater.StatusChanged -= OnUpdateStatusChanged;
+            Font[] fonts = { _fBrand, _fBrandSub, _fSlogan, _fRailLabel, _fRailHint, _fHeadline, _fDetail, _fEyebrow, _fChip, _fBadge, _fStageCaption, _fCardCaption, _fLevel, _fDb, _fUnit, _fOutputCaption, _fFooter, _fUpdateText, _fTagline, _fOutputTitle };
             foreach (var f in fonts) { try { f.Dispose(); } catch { } }
         }
         base.Dispose(disposing);

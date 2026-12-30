@@ -8,6 +8,11 @@ internal static class Storage
     {
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var candidates = new List<string>();
+#if LICINM_TESTING
+        string? testProfile = Environment.GetEnvironmentVariable("LICINM_TEST_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(testProfile) && Path.IsPathFullyQualified(testProfile))
+            candidates.Add(string.IsNullOrEmpty(leaf) ? Path.Combine(testProfile, "licinm") : Path.Combine(testProfile, "licinm", leaf));
+#endif
         if (!string.IsNullOrWhiteSpace(profile))
             candidates.Add(string.IsNullOrEmpty(leaf) ? Path.Combine(profile, "licinm") : Path.Combine(profile, "licinm", leaf));
         string fallback = string.IsNullOrEmpty(leaf) ? Path.Combine(Path.GetTempPath(), "licinm") : Path.Combine(Path.GetTempPath(), "licinm", leaf);

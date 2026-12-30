@@ -139,6 +139,11 @@ public sealed class SoftButton : Button
                 g.DrawLine(pen, x + size * .74f, y + size * .54f, x + size * .74f, y + size * .98f);
                 g.DrawLine(pen, x + size * .56f, y + size * .76f, x + size * .93f, y + size * .76f);
                 break;
+            case "download":
+                g.DrawLine(pen, x + size * .5f, y + size * .08f, x + size * .5f, y + size * .62f);
+                g.DrawLines(pen, new[] { new PointF(x + size * .28f, y + size * .42f), new PointF(x + size * .50f, y + size * .64f), new PointF(x + size * .72f, y + size * .42f) });
+                g.DrawLines(pen, new[] { new PointF(x + size * .12f, y + size * .68f), new PointF(x + size * .12f, y + size * .88f), new PointF(x + size * .88f, y + size * .88f), new PointF(x + size * .88f, y + size * .68f) });
+                break;
             case "folder":
                 g.DrawLines(pen, new[] { new PointF(x + size * .08f, y + size * .33f), new PointF(x + size * .40f, y + size * .33f), new PointF(x + size * .48f, y + size * .20f), new PointF(x + size * .88f, y + size * .20f), new PointF(x + size * .88f, y + size * .78f), new PointF(x + size * .12f, y + size * .78f), new PointF(x + size * .12f, y + size * .31f) });
                 break;

@@ -6,7 +6,10 @@ public sealed class SoftToggle : CheckBox
 {
     private bool _hover;
 
+    // 五个偏好开关都画在深色侧栏上；整行底色必须取自同一块 RailSurface，否则会出现白色矩形补丁。
     public Color SurfaceColor { get; set; } = Color.FromArgb(13, 65, 67);
+    /// <summary>鼠标悬停时覆盖在整行底部的淡色。侧栏上仅叠一层很淡的白色，不改变控件底色。</summary>
+    public Color HoverTint { get; set; } = Color.FromArgb(18, 255, 255, 255);
     public Color PillOnColor { get; set; } = Color.FromArgb(255, 191, 143);
     public Color PillOffColor { get; set; } = Color.FromArgb(43, 87, 88);
     public Color TitleColor { get; set; } = Color.FromArgb(233, 244, 238);
@@ -44,7 +47,7 @@ public sealed class SoftToggle : CheckBox
         if (_hover && Enabled)
         {
             using var hoverPath = UiPaint.Round(new RectangleF(0.5f, 1f, w - 1f, h - 2f), 10f);
-            using var hoverBrush = new SolidBrush(Color.FromArgb(18, Color.White));
+            using var hoverBrush = new SolidBrush(HoverTint);
             g.FillPath(hoverBrush, hoverPath);
         }
         if (Focused && ShowFocusCues)

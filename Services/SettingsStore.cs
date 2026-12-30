@@ -13,6 +13,9 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; }
     public bool CloseToTray { get; set; } = true;
     public bool AutoRepairSilence { get; set; } = true;
+    public bool PeriodicUpdateCheck { get; set; } = true;
+    public bool AutoUpdate { get; set; } = true;
+    public DateTimeOffset? LastUpdateCheckUtc { get; set; }
 }
 
 public static class SettingsStore
