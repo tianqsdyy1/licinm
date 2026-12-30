@@ -6,21 +6,21 @@
 
 ## 下载与使用
 
-**当前稳定版：v1.2.1（`main` 分支，固定尺寸界面）**
+**当前稳定版：v1.3.0（`main` 分支，固定尺寸界面，内置托盘卸载）**
 
-- [下载 licinm.exe](https://github.com/tianqsdyy1/licinm/releases/download/v1.2.1/licinm.exe)
-- [下载 licinm.exe.sha256](https://github.com/tianqsdyy1/licinm/releases/download/v1.2.1/licinm.exe.sha256)
-- 发布页：[GitHub Releases · v1.2.1](https://github.com/tianqsdyy1/licinm/releases/tag/v1.2.1)
+- [下载 licinm.exe](https://github.com/tianqsdyy1/licinm/releases/download/v1.3.0/licinm.exe)
+- [下载 licinm.exe.sha256](https://github.com/tianqsdyy1/licinm/releases/download/v1.3.0/licinm.exe.sha256)
+- 发布页：[GitHub Releases · v1.3.0](https://github.com/tianqsdyy1/licinm/releases/tag/v1.3.0)
 
 仓库目前是**私有**的，以上链接需要有权访问该仓库的 GitHub 账号；公开仓库后，这两个资产链接也可直接匿名下载。
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | v1.2.1（文件版本 1.2.1.0） |
+| 版本 | v1.3.0（文件版本 1.3.0.0） |
 | 系统与架构 | Windows 10 2004（内部版本 19041）及以上，64 位 |
 | 文件 | 单个自包含便携 EXE，自带 .NET 8 运行时，无需安装运行时或解压依赖文件 |
-| 大小 | 72,341,338 字节 |
-| SHA-256 | `33992ae506df42aa7ee032db3accce29a05027090732408fcdfdb6d2a97ada6f` |
+| 大小 | 72,344,429 字节 |
+| SHA-256 | `31d5c96ad7e0b4ae873f2cf223f097184281f2021929007dfc973a7404600180` |
 
 下载后可核对校验值：
 
@@ -60,11 +60,11 @@
 - 左侧「定期检查更新」与「自动更新」独立；每次查询间隔 24 小时，上次检查时间为空、已过期或异常落在未来时立即检查。任何时候都能点更新条右侧按钮手动检查；发现新版后按钮会变成「下载并更新」，失败时可「重试更新」。
 - 更新源固定为仓库 `tianqsdyy1/licinm` 的 GitHub Releases 最新正式版。只接受精确名为 `licinm.exe` 的单个 EXE，大小不超过 300 MiB；优先核对发布资产摘要，其次核对同版 `licinm.exe.sha256`，再核对下载字节的 SHA-256。缺少校验值、大小不符、超时或哈希不符都会丢弃下载并保留当前程序。
 - 校验通过后，由下载的同一 EXE 作为助手等待旧进程退出，把新版替换到原路径并保留 `.previous` 备份；新版本若启动失败会恢复旧版并重启。原本隐藏到托盘时以 `--background` 安静重启，主窗口可见时保持可见。替换失败或网络失败不会损坏当前运行版本。
-- 当前 v1.2.1 已作为正式 Release 发布，附有 `licinm.exe` 与 `licinm.exe.sha256`。**仓库仍为私有，其他用户匿名请求 Releases 会得到 HTTP 404，在线更新要等仓库公开后才能对其他人实际工作。** 详见 [在线更新与发布说明](docs/releases.md)。
+- 当前 v1.3.0 已作为正式 Release 发布，附有 `licinm.exe` 与 `licinm.exe.sha256`。**仓库仍为私有，其他用户匿名请求 Releases 会得到 HTTP 404，在线更新要等仓库公开后才能对其他人实际工作。** 详见 [在线更新与发布说明](docs/releases.md)。
 
 ### 界面与资源占用
 
-- v1.2.1 稳定版是固定尺寸工具面板：默认 1100 × 780 逻辑像素，居中显示，按系统 DPI 缩放；不提供最大化，不能拖动边缘改大小，按住任意非按钮的绘制区域可拖动窗口。外框在 Windows 11 使用 DWM 原生抗锯齿圆角，旧系统回退为窗口区域裁圆。
+- v1.3.0 稳定版是固定尺寸工具面板：默认 1100 × 780 逻辑像素，居中显示，按系统 DPI 缩放；不提供最大化，不能拖动边缘改大小，按住任意非按钮的绘制区域可拖动窗口。外框在 Windows 11 使用 DWM 原生抗锯齿圆角，旧系统回退为窗口区域裁圆。v1.3.0 新增托盘菜单「卸载 licinm…」，详见下方卸载章节。
 - 刷新图标使用矢量圆弧和实心箭头，文字、波形、卡片和控件由 WinForms / GDI+ 自绘，无 WPF 界面、无 NAudio、无第三方 NuGet 包。关闭到托盘或最小化后停止界面动画并释放物理工作集，不强行截断已提交的私有内存。
 - 自适应窗口大小、绿色侧栏收窄和米色主区伸缩正在独立分支 `feat/responsive-ui` 开发，**没有并入 main，也不包含在本发布版中**。界面与图标的换肤入口见 [界面与图标改造指引](docs/redesign-guide.md)。
 
@@ -77,7 +77,22 @@
 
 ## 卸载
 
-licinm 是便携单文件，没有安装程序、系统服务、驱动、计划任务或控制面板卸载项，也不会写入 `Program Files`。按下面步骤即可卸载干净：
+licinm 是便携单文件，没有安装程序、系统服务、驱动、计划任务或控制面板卸载项，也不会写入 `Program Files`。
+
+### 方式一：托盘内置卸载（v1.3.0 及以上）
+
+1. 在任务栏通知区域找到 licinm 图标（收起时点 `^`），右键选择 **「卸载 licinm…」**。窗口在运行时也可以直接操作托盘图标。
+2. 确认对话框会列出清理范围，默认按钮是「否」，只有主动点「是」才会开始。请先保存好其他工作。
+3. 程序会交还音频、彻底退出，并由临时卸载助手完成以下操作：
+   - 删除当前 `licinm.exe`、`licinm.exe.sha256`，以及同目录的更新备份 `licinm.exe.previous`、暂存文件 `licinm.exe.update-new`。
+   - 移除指向当前程序的当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\licinm`。
+   - 删除 `%LOCALAPPDATA%\licinm\`（设置、记住的设备、日志和更新缓存），以及可能回退使用的 `%TEMP%\licinm\`。**这些数据无法恢复。**
+   - 清理临时卸载助手目录，并尝试清理 `%TEMP%\.net\licinm\` 单文件解包缓存。
+4. 它只删除 licinm 自己的文件，不删除程序所在的整个文件夹，也不碰同目录的其他文件。若程序放在专用文件夹，卸载后手动删除空文件夹即可。若某项未能清理，程序会列出剩余位置，按下列方式二手工处理。
+
+### 方式二：手动卸载
+
+适用于旧版本、无法启动、拒绝内置清理或部分清理失败的情况：
 
 1. **彻底退出程序**：在主界面点「退出 licinm」，或右键任务栏托盘里的 licinm 图标选择退出。只点窗口右上角关闭按钮只是隐藏到托盘，程序仍在运行。退出后可在任务管理器或 PowerShell 的 `Get-Process licinm` 确认没有实例。
 2. **关闭随电脑启动**：退出前先在左侧把「随电脑启动」关掉，程序会删除自己的启动项。如果已删除程序或无法再打开，可手动只删除 licinm 的值：
@@ -102,8 +117,9 @@ licinm 是便携单文件，没有安装程序、系统服务、驱动、计划�
 
 ## 验证范围与已知边界
 
-- 真实蓝牙手机、默认音频输出、实际回环电平和自动无声唤醒的验证来自 v1.1.0、v1.2.0 的实机测试及早期版本；v1.2.1 只调整了首次偏好和刷新图标，没有改动音频或恢复逻辑。v1.1.0 曾以每 20 ms 采样 45 秒、随后 120 秒播放与交还操作验证工作集峰值约 40.91 MiB；单文件版因自带解包运行时有不同的私有内存数值，上述数字不是所有版本的硬性上限，也不是 v1.2.1 的重新实测值。
-- v1.2.1 稳定版由 main 构建为单文件并核对版本、大小、SHA-256 与 GitHub Release 资产摘要；新配置仅「定期检查更新」开启，旧配置保留。界面使用固定尺寸，圆角、拖动和矢量刷新图标已核对。
+- 真实蓝牙手机、默认音频输出、实际回环电平和自动无声唤醒的验证来自 v1.1.0、v1.2.0 的实机测试及早期版本；v1.2.1 调整首次偏好、刷新图标和固定窗口信息，v1.3.0 增加托盘卸载，没有改动音频或恢复逻辑。v1.1.0 曾以每 20 ms 采样 45 秒、随后 120 秒播放与交还操作验证工作集峰值约 40.91 MiB；单文件版因自带解包运行时有不同的私有内存数值，上述数字不是所有版本的硬性上限，也不是 v1.3.0 的重新实测值。
+- v1.3.0 由 main 构建为单文件，已核对文件版本 1.3.0.0、大小、SHA-256，并安装到 `dist\licinm.exe`；新配置仅「定期检查更新」开启，旧配置保留。固定尺寸、圆角、拖动、停止动画和矢量刷新图标沿用已核验的 v1.2.1 界面。
+- 内置卸载使用仅在测试构建中启用的隔离数据路径，在独立的普通权限单文件副本上实测：确认后主进程退出，目标 EXE、校验文件、更新备份、应用数据目录和助手目录均被清理，同目录无关文件保留，测试启动项移除并还原。正式安装目录未执行卸载，以免删除本机正在使用的程序和用户设置；真实硬件、驱动和不同权限环境仍可能有差异。
 - 更新器的端到端替换（手动校验更新、`--background` 自动更新、旧进程退出、哈希校验、回滚与清理）是在隔离的 1.1.1 测试载荷和本地版本源上验证的；受仓库私有状态限制，没有宣称从 GitHub 线上完成过公开版自动升级。
 - 界面状态验证覆盖已接通、等待声音、正在播放、提醒无声、交还与再次接管；v1.2.1 的界面构建在本机 150% 系统缩放（144 DPI）下核对了排版与点击区，其余 DPI 通过同一套 `DeviceDpi / 96` 逻辑像素换算适配。自动修复的实际效果取决于蓝牙驱动故障位置，不保证对所有硬件通用。
 
@@ -112,7 +128,7 @@ licinm 是便携单文件，没有安装程序、系统服务、驱动、计划�
 ## 源码与构建
 
 - 技术栈：C#、WinForms、GDI+ 自绘控件、Windows 蓝牙 `AudioPlaybackConnection`（WinRT 投影）、原始 COM 音频端点观察。目标框架 `net8.0-windows10.0.19041.0`，发布 `win-x64`。源码解释性注释、README 和文档使用中文。
-- 主要文件：`MainWindow.cs`（固定布局与绘制）、`Controls/`（自绘按钮、开关、设备选择器）、`Services/PlaybackService.cs`（接管、恢复与状态）、`Services/AudioEndpointObserver.cs`（只读端点与音频表）、`Services/SettingsStore.cs`（偏好与默认值）、`Services/WindowCorners.cs`（圆角）、`Services/UpdateService.cs` 与 `Services/UpdateInstaller.cs`（查询、下载校验、替换回滚）、`App.xaml.cs` 与 `Services/TrayIcon.cs`（生命周期、单实例、托盘）。
+- 主要文件：`MainWindow.cs`（固定布局与绘制）、`Controls/`（自绘按钮、开关、设备选择器）、`Services/PlaybackService.cs`（接管、恢复与状态）、`Services/AudioEndpointObserver.cs`（只读端点与音频表）、`Services/SettingsStore.cs`（偏好与默认值）、`Services/WindowCorners.cs`（圆角）、`Services/UpdateService.cs` 与 `Services/UpdateInstaller.cs`（查询、下载校验、替换回滚）、`Services/Uninstaller.cs`（托盘卸载助手）、`App.xaml.cs` 与 `Services/TrayIcon.cs`（生命周期、单实例、托盘）。
 - 文档：[在线更新与发布说明](docs/releases.md)、[界面与图标改造指引](docs/redesign-guide.md)。
 - 仓库只保存源码和文档，不跟踪 `dist/`、`bin/`、`obj/` 等构建产物；可下载的 EXE 在 GitHub Releases。
 
