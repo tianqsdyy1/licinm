@@ -1,6 +1,6 @@
 # 界面与图标改造指引
 
-v1.2.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，没有 XAML，也没有网页视图。绝大多数外观由 GDI+ 在窗口、按钮和开关上直接绘制。下面按“想改什么”列出入口；方法名比行号稳定，建议用编辑器搜索。自适应缩放和侧栏收窄的实验在 `feat/responsive-ui` 分支，不属于下文描述的稳定版布局。
+v1.3.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，没有 XAML，也没有网页视图。绝大多数外观由 GDI+ 在窗口、按钮和开关上直接绘制。下面按“想改什么”列出入口；方法名比行号稳定，建议用编辑器搜索。自适应缩放和侧栏收窄的实验在 `feat/responsive-ui` 分支，不属于下文描述的稳定版布局。
 
 ## 1. 程序图标、托盘图标与窗口中的品牌标志是三个地方
 
@@ -8,7 +8,7 @@ v1.2.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，
 | --- | --- | --- |
 | EXE 文件图标、任务栏图标、托盘图标、窗口左上角图标 | [Assets/licinm.ico](../Assets/licinm.ico) 与 [licinm.csproj](../licinm.csproj) 的 `<ApplicationIcon>` | 当前都由这一个多尺寸 ICO 提供。`Services/TrayIcon.cs` 的 `NotifyIcon` 和 `MainWindow` 构造函数都使用 `Icon.ExtractAssociatedIcon(进程路径)`，所以换图标通常不需要改 C#。ICO 最好同时包含小尺寸（16、20、24、32 等）和大尺寸（48、256），否则缩到托盘会发糊。 |
 | 窗口内左上角的大号方形标志 | `MainWindow.PaintRail` 里的 `var brand = new RectangleF(...)` 一段 | 这里不是读取 ICO，而是自己画：先用暖桃到珊瑚色渐变画圆角方块，再画三条深青色圆头竖条。只换 ICO 不会改变这里；想完全换成自己的美术标志，可在这里用缓存的 `Bitmap` 配合 `DrawImage` 画，并在 `Dispose` 释放位图。 |
-| 动画、按钮里的播放、下载、刷新、退出等小图标 | `Controls/SoftButton.cs` 的 `DrawIcon` switch | 这些是矢量路径，不是字体图标。`"play"`、`"stop"`、`"return"`、`"refresh"`、`"sparkle"`、`"download"`、`"folder"`、`"exit"`、`"minimize"` 等名字与 `BuildControls`、`UpdateUpdateButton`、`UpdateActions` 中的赋值对应。其中 `"refresh"` 由 `DrawRefreshMark` 用抗锯齿圆弧和实心箭头直接绘制；不要再改回从截图提取的低分辨率位图，否则缩小或不同 DPI 下会显得偏心、发糊。新增一个名字时在 switch 增加分支即可；也可整体替换为自己的图标字体或位图。 |
+| 动画、按钮里的播放、下载、刷新、退出等小图标 | `Controls/SoftButton.cs` 的 `DrawIcon` switch | 这些大多是矢量路径，不是字体图标。`"play"`、`"stop"`、`"return"`、`"refresh"`、`"sparkle"`、`"download"`、`"folder"`、`"exit"`、`"trash"`、`"minimize"` 等名字与 `BuildControls`、`UpdateUpdateButton`、`UpdateActions` 中的赋值对应。其中 `"refresh"` 由 `DrawRefreshMark` 绘制：`CreateRefreshMark` 把参考图 18×19 的灰阶覆盖度存为透明蒙版，`DrawRefreshMark` 只按按钮文字颜色着色并用高质量插值保持宽高比，保留左上折角的原始形状。不要用普通三角箭头加圆弧来近似它；要换造型应先换参考图和对应蒙版数据。新增一个名字时在 switch 增加分支即可；也可整体替换为自己的图标字体或位图。 |
 
 `Assets/licinm-launcher.png` 与 `Assets/licinm-launcher.ico` 是早期设计素材，当前项目没有引用，改运行外观时不用动它们。换图标后 Windows 可能继续显示旧缓存；重新构建到新文件名，或让 Explorer 刷新图标缓存后再判断效果。
 
@@ -30,7 +30,7 @@ v1.2.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，
 [MainWindow.cs](../MainWindow.cs) 的布局约定：
 
 - `DesignWidth = 1100`、`DesignHeight = 780`、`RailWidth = 300` 定义固定设计稿的逻辑像素。稳定版窗口固定在屏幕居中，不提供最大化或拖动边缘改动大小；仍按 `DeviceDpi / 96` 适配系统显示缩放。
-- `LayoutControls` 放置实际可点击控件（设备选择框、刷新、主/次按钮、底部按钮、更新按钮和五个开关）。坐标以逻辑像素写，交给 WinForms 的 Bounds 前用 `P(...)` 转成物理像素。
+- `LayoutControls` 放置实际可点击控件（设备选择框、刷新、主/次按钮、底部按钮、更新按钮和五个开关）。左侧「卸载 licinm…」是自绘 `SoftButton`，位于 `RailUninstallTop = 638`，宽 252、高 34；点击只触发 `MainWindow.UninstallRequested`，由 `LicinmContext.ConfirmUninstall` 显示确认框并调用清理助手。坐标以逻辑像素写，交给 WinForms 的 Bounds 前用 `P(...)` 转成物理像素。
 - 无边框窗体没有系统标题栏，`MainWindow.WndProc` 把父窗口绘制区的 `WM_NCHITTEST` 从 `HTCLIENT` 改为 `HTCAPTION`，由 Windows 原生处理按住拖动；`MaximizeBox=false` 防止双击标题区最大化。按钮、开关和设备选择器是真实子控件，保留自己的点击与拖动处理，不要在上层拦截所有鼠标消息，否则会抢走这些操作。
 - 圆角外框由 `Services/WindowCorners.cs` 统一处理：`MainWindow` 在创建句柄和尺寸变化时调用 `RefreshWindowCorners`。支持的系统用 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)` 让桌面合成器抗锯齿并透出真正的外角，不需要自己画遮罩；调用失败时才用 `CreateRoundRectRgn` / `SetWindowRgn` 为旧系统裁出圆角，成功交给系统拥有的区域不要再手动释放。不要用四角贴背景色的假圆角，也不要给整个窗体套 WinForms `Region` 而影响 Windows 11 原生的抗锯齿和阴影。
 - `PaintRail`、`PaintMain`、`UpdatePanelRect`、`StageTop`、`StageHeightFor`、`PaintCards` 决定背景、标题区、声波舞台、两张信息卡和更新条的位置。GDI+ 的 `Graphics` 已经整体缩放成逻辑坐标，不要再对 `new RectangleF` 套 `P()`，否则会出现双倍缩放、控件盖住按钮或内容出底。
@@ -49,7 +49,7 @@ v1.2.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，
 
 ## 6. 托盘、启动和退出
 
-`App.xaml.cs` 的 `LicinmContext` 负责创建服务、窗口、托盘菜单和更新器，处理单实例唤醒、隐藏到托盘、退出时的交还与释放。[Services/TrayIcon.cs](../Services/TrayIcon.cs) 管托盘图标、菜单与气泡；关闭主窗口只是隐藏，真正退出是 `BeginExit`。改主窗口外观一般不需要改变这些生命周期规则。
+`App.xaml.cs` 的 `LicinmContext` 负责创建服务、窗口、托盘菜单和更新器，处理单实例唤醒、隐藏到托盘、退出时的交还与释放。[Services/TrayIcon.cs](../Services/TrayIcon.cs) 只管托盘图标、菜单和悬停状态文字，不发送气泡或系统通知；菜单是打开、接管或交还、打开运行日志、退出。卸载入口在 `MainWindow` 的 `_uninstallButton`，不要在托盘菜单重新添加。关闭主窗口只是隐藏，真正退出是 `BeginExit`。改主窗口外观一般不需要改变这些生命周期规则。
 
 ## 7. 改动的验收清单
 
