@@ -41,6 +41,8 @@ public sealed class TrayIcon : IDisposable
         _toggleItem.Click += (_, _) => ToggleRequested?.Invoke();
         var logItem = new ToolStripMenuItem("打开运行日志");
         logItem.Click += (_, _) => LogRequested?.Invoke();
+        var uninstallItem = new ToolStripMenuItem("卸载 licinm…");
+        uninstallItem.Click += (_, _) => UninstallRequested?.Invoke();
         var exitItem = new ToolStripMenuItem("退出 licinm");
         exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
@@ -49,6 +51,7 @@ public sealed class TrayIcon : IDisposable
         _menu.Items.Add(_toggleItem);
         _menu.Items.Add(logItem);
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(uninstallItem);
         _menu.Items.Add(exitItem);
 
         _notifyIcon = new NotifyIcon
@@ -66,6 +69,7 @@ public sealed class TrayIcon : IDisposable
     public event Action? ShowRequested;
     public event Action? ToggleRequested;
     public event Action? LogRequested;
+    public event Action? UninstallRequested;
     public event Action? ExitRequested;
 
     public void UpdateStatus(LinkStatus status, bool canTakeOver, bool manualHandbackLocked)
