@@ -1,11 +1,11 @@
 # 在线更新与发布说明
 
-v1.3.1 的更新渠道读取公开仓库 `tianqsdyy1/licinm` 的最新正式 Release：`GET https://api.github.com/repos/tianqsdyy1/licinm/releases/latest`。查询、下载与安装逻辑分别在 [Services/UpdateService.cs](../Services/UpdateService.cs) 和 [Services/UpdateInstaller.cs](../Services/UpdateInstaller.cs)；界面入口在 [MainWindow.cs](../MainWindow.cs) 和 [App.xaml.cs](../App.xaml.cs)。
+v1.3.2 的更新渠道读取公开仓库 `tianqsdyy1/licinm` 的最新正式 Release：`GET https://api.github.com/repos/tianqsdyy1/licinm/releases/latest`。查询、下载与安装逻辑分别在 [Services/UpdateService.cs](../Services/UpdateService.cs) 和 [Services/UpdateInstaller.cs](../Services/UpdateInstaller.cs)；界面入口在 [MainWindow.cs](../MainWindow.cs) 和 [App.xaml.cs](../App.xaml.cs)。
 
 ## 先决条件
 
 1. **仓库必须是公开的，且至少存在一个已发布的正式 Release。** 私有仓库的 Release API 和资产下载链接对匿名请求返回 404；只给仓库链接不能绕过认证。程序不会索取或保存 GitHub 令牌，也不会把用户数据发到发布页。
-2. 目标 Release 不能是草稿或预览版。版本标签要和编译进 EXE 的版本比较，只有更新的一方才会被提供或自动安装；例如 `v1.3.1` 比 `v1.3.0` 新，`v1.3.1` 与自身同版时只显示已是最新。
+2. 目标 Release 不能是草稿或预览版。版本标签要和编译进 EXE 的版本比较，只有更新的一方才会被提供或自动安装；例如 `v1.3.2` 比 `v1.3.1` 新，`v1.3.2` 与自身同版时只显示已是最新。
 3. 升级的是**单个自包含 EXE**。文件夹版、`dotnet run` 产物或只有 DLL 的发布不能走原地替换助手，界面会提示无法自动替换。v1.1.0 及更早版本没有更新器，首次迁移到 v1.2.x 的单文件版需要手动下载并放到新的普通可写文件夹。
 
 ## 每次发布的文件
@@ -14,7 +14,7 @@ v1.3.1 的更新渠道读取公开仓库 `tianqsdyy1/licinm` 的最新正式 Rel
 - 同名校验资产必须为 `licinm.exe.sha256`；内容是一行 64 位十六进制 SHA-256，大小写均可，也允许 `hash  文件名` 的标准校验格式。新版 GitHub 可能同时在 Release API 的 `assets[].digest` 返回 `sha256:...`，程序优先用它，没有该字段才读取校验资产。
 - 仓库里的 Release 标签、Release 标题与附件可以展示给人看，但程序只取尾版本号与上述两个资产名。建议资产和标签使用同一版本。
 
-发布的 PowerShell 示例（GitHub CLI 需已登录；示例中的 `v1.3.1` 与实际构建版本必须一致）：
+发布的 PowerShell 示例（GitHub CLI 需已登录；示例中的 `v1.3.2` 与实际构建版本必须一致）：
 
 ```powershell
 # 1) 提升 licinm.csproj 的 Version/FileVersion 与应用清单版本，然后构建单文件。
@@ -29,8 +29,8 @@ $hash = (Get-FileHash .\publish\licinm.exe -Algorithm SHA256).Hash.ToLowerInvari
 [IO.File]::WriteAllText((Join-Path $PWD 'publish\licinm.exe.sha256'), $hash + "`n", [Text.UTF8Encoding]::new($false))
 
 # 3) 在已确认清理的仓库上发布正式版并上传两个附件；要让其他人的应用匿名更新，仓库必须公开。
-gh release create v1.3.1 .\publish\licinm.exe .\publish\licinm.exe.sha256 `
-  --repo tianqsdyy1/licinm --title "licinm v1.3.1" --notes "更新说明…" --latest
+gh release create v1.3.2 .\publish\licinm.exe .\publish\licinm.exe.sha256 `
+  --repo tianqsdyy1/licinm --title "licinm v1.3.2" --notes "更新说明…" --latest
 ```
 
 GitHub 网页手工发布也可：为目标版本新建 tag、选正式版（不要勾选 prerelease，不要保留为草稿），上传这两个文件；也可以用 GitHub REST API 先建草稿、上传资产、核对摘要后再发布。不要只上传 ZIP 或给 EXE 改别的名字，否则更新器会报告没有有效的更新包。
@@ -46,7 +46,7 @@ GitHub 网页手工发布也可：为目标版本新建 tag、选正式版（不
 
 ## 当前发布状态与上线前核对
 
-- v1.3.1 作为正式 Release 发布，资产 `licinm.exe`（72,344,742 字节）与 `licinm.exe.sha256` 均已上传；EXE 的 SHA-256 为 `f3e9e5fa33ff92293137686420a9cc328aefa693cdcfc2edb7d77c7165122b9a`。该版从 main 构建，保留固定尺寸界面、参考图轮廓刷新图标、首次偏好修正与内置清理助手，移除全部自动系统通知和托盘气泡，并把卸载按钮放进主窗口侧栏、从托盘右键菜单移除。
+- v1.3.2 作为正式 Release 发布，资产 `licinm.exe`（72,344,900 字节）与 `licinm.exe.sha256` 均已上传；EXE 的 SHA-256 为 `a9b3d5098f91db0e1a500fe714ddc23a79c9275bd1fc53f55f83f8ed6f4419a7`。该版从 main 构建，修正后台安静启动后首次从托盘打开时的窗口居中；保留固定尺寸界面、参考图轮廓刷新图标、首次偏好修正、内置清理助手与窗口内卸载入口，仍无自动系统通知。
 - 仓库当前仍是私有的，所以其他用户无法匿名使用该 Release 自动更新：匿名访问 `https://api.github.com/repos/tianqsdyy1/licinm/releases/latest` 会返回 404。公开仓库前请先确认隐私和历史清理，并重新核对在线更新。
 - 断开登录凭据或用匿名浏览器隐身窗口访问 `https://api.github.com/repos/tianqsdyy1/licinm/releases/latest` 与两个资产 URL；公开仓库才应返回正常 JSON 和 HTTP 200。私有仓库时返回 404，界面提示“没有找到发布信息（HTTP 404）。仓库需为公开状态，并至少发布一个正式版本。”这是预期提示，不代表下载损坏。
 - 用旧版单文件在隔离的可写副本里测试：校验通过、版本升级、升级后偏好保留、隐藏模式仍隐藏、手动交还锁行为不变。验证替换失败时应保留原安装和日志，不要用生产目录做破坏性测试。

@@ -1,6 +1,6 @@
 # 界面与图标改造指引
 
-v1.3.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，没有 XAML，也没有网页视图。绝大多数外观由 GDI+ 在窗口、按钮和开关上直接绘制。下面按“想改什么”列出入口；方法名比行号稳定，建议用编辑器搜索。自适应缩放和侧栏收窄的实验在 `feat/responsive-ui` 分支，不属于下文描述的稳定版布局。
+v1.3.2 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，没有 XAML，也没有网页视图。绝大多数外观由 GDI+ 在窗口、按钮和开关上直接绘制。下面按“想改什么”列出入口；方法名比行号稳定，建议用编辑器搜索。自适应缩放和侧栏收窄的实验在 `feat/responsive-ui` 分支，不属于下文描述的稳定版布局。
 
 ## 1. 程序图标、托盘图标与窗口中的品牌标志是三个地方
 
@@ -29,7 +29,8 @@ v1.3.1 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，
 
 [MainWindow.cs](../MainWindow.cs) 的布局约定：
 
-- `DesignWidth = 1100`、`DesignHeight = 780`、`RailWidth = 300` 定义固定设计稿的逻辑像素。稳定版窗口固定在屏幕居中，不提供最大化或拖动边缘改动大小；仍按 `DeviceDpi / 96` 适配系统显示缩放。
+- `DesignWidth = 1100`、`DesignHeight = 780`、`RailWidth = 300` 定义固定设计稿的逻辑像素。稳定版窗口不提供最大化或拖动边缘改动大小，仍按 `DeviceDpi / 96` 适配系统显示缩放。
+- `MainWindow` 用 `StartPosition = FormStartPosition.Manual`，由 `ShowMainWindow` 在第一次真正显示前调用 `CenterForFirstShow`。`CenterForFirstShow` 取得 `Screen.FromHandle(Handle).WorkingArea`，按已经设置好的最终 `Width`、`Height` 计算物理位置并赋给 `Location`；`_positionedForFirstShow` 保证只定位一次，之后隐藏到托盘再打开或最小化恢复都保留用户拖动后的位置。不要改回只写 `FormStartPosition.CenterScreen`：构造函数为了托盘后台启动会提前访问 `Handle`，系统居中发生在最终 `ClientSize` 与 DPI 尺寸确定之前，随后改变大小会留下偏移。也不要在每次 `OnShown` 强制居中，否则用户拖动过的窗口回不来原处。
 - `LayoutControls` 放置实际可点击控件（设备选择框、刷新、主/次按钮、底部按钮、更新按钮和五个开关）。左侧「卸载 licinm…」是自绘 `SoftButton`，位于 `RailUninstallTop = 638`，宽 252、高 34；点击只触发 `MainWindow.UninstallRequested`，由 `LicinmContext.ConfirmUninstall` 显示确认框并调用清理助手。坐标以逻辑像素写，交给 WinForms 的 Bounds 前用 `P(...)` 转成物理像素。
 - 无边框窗体没有系统标题栏，`MainWindow.WndProc` 把父窗口绘制区的 `WM_NCHITTEST` 从 `HTCLIENT` 改为 `HTCAPTION`，由 Windows 原生处理按住拖动；`MaximizeBox=false` 防止双击标题区最大化。按钮、开关和设备选择器是真实子控件，保留自己的点击与拖动处理，不要在上层拦截所有鼠标消息，否则会抢走这些操作。
 - 圆角外框由 `Services/WindowCorners.cs` 统一处理：`MainWindow` 在创建句柄和尺寸变化时调用 `RefreshWindowCorners`。支持的系统用 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)` 让桌面合成器抗锯齿并透出真正的外角，不需要自己画遮罩；调用失败时才用 `CreateRoundRectRgn` / `SetWindowRgn` 为旧系统裁出圆角，成功交给系统拥有的区域不要再手动释放。不要用四角贴背景色的假圆角，也不要给整个窗体套 WinForms `Region` 而影响 Windows 11 原生的抗锯齿和阴影。
