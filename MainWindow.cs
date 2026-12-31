@@ -125,7 +125,8 @@ public sealed class MainWindow : Form
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
+        // 位置在第一次真正显示时按最终窗口大小计算；句柄在构造阶段已为托盘启动提前创建，不能依赖系统按默认大小居中。
+        StartPosition = FormStartPosition.Manual;
         BackColor = Paper;
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -414,9 +415,25 @@ public sealed class MainWindow : Form
         _ = EnsureInitializedAsync();
     }
 
+    private bool _positionedForFirstShow;
+
+    /// <summary>
+    /// 第一次显示前按已经定稿的窗口物理尺寸居中；之后托盘唤回或最小化恢复保留用户拖动后的位置。
+    /// </summary>
+    private void CenterForFirstShow()
+    {
+        if (_positionedForFirstShow) return;
+        _positionedForFirstShow = true;
+        Rectangle area = Screen.FromHandle(Handle).WorkingArea;
+        int x = area.Left + Math.Max(0, (area.Width - Width) / 2);
+        int y = area.Top + Math.Max(0, (area.Height - Height) / 2);
+        Location = new Point(x, y);
+    }
+
     public void ShowMainWindow()
     {
         if (_allowClose) return;
+        CenterForFirstShow();
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
