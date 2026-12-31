@@ -3,6 +3,11 @@ using licinm.Models;
 
 namespace licinm.Services;
 
+/// <summary>
+/// 系统托盘图标与右键菜单。只负责显示和把点击翻译成事件，实际操作（打开窗口、接管/交还、退出）由 App.xaml.cs 在 UI 线程处理。
+/// 图标不是另存一套图片：从当前 licinm.exe 内嵌的 ApplicationIcon 提取（Assets/licinm.ico），提取失败退回系统通用图标；
+/// 右键菜单是原生 WinForms ContextMenuStrip，保持系统主题，不像主窗口和下拉设备列表那样由 GDI+ 全面自绘。
+/// </summary>
 public sealed class TrayIcon : IDisposable
 {
     private readonly NotifyIcon _notifyIcon;
@@ -13,6 +18,7 @@ public sealed class TrayIcon : IDisposable
 
     public TrayIcon()
     {
+        // 取 EXE 内嵌图标并 Clone 成独立实例，由本类在 Dispose 时释放；提取失败则使用系统应用图标。
         _icon = null;
         try
         {
@@ -28,6 +34,7 @@ public sealed class TrayIcon : IDisposable
             Log.Write("Tray icon extraction failed: " + ex.Message);
         }
 
+        // 菜单只有五项加两条分隔：打开（粗体默认项）、接管/交还切换、打开日志、退出。托盘不提供卸载或系统通知气泡。
         _menu = new ContextMenuStrip
         {
             Font = new Font("Microsoft YaHei UI", 9.5f),
@@ -58,14 +65,21 @@ public sealed class TrayIcon : IDisposable
             ContextMenuStrip = _menu,
             Visible = true
         };
+        // 托盘左键双击等同“打开 licinm”；单击不重写窗口，主窗口是否显示/隐藏及接管动作都由 App 决定。
         _notifyIcon.DoubleClick += (_, _) => ShowRequested?.Invoke();
     }
 
+    // App 订阅这些事件后 PostToUi，把托盘线程/消息回调统一排队到 UI 线程；这里不直接改窗体或播放服务。
     public event Action? ShowRequested;
     public event Action? ToggleRequested;
     public event Action? LogRequested;
     public event Action? ExitRequested;
 
+    /// <summary>
+    /// 刷新托盘悬停文字和切换项：不弹气泡、不写系统通知。工具提示先看“亲手交还锁”再取状态 Headline，
+    /// NotifyIcon.Text 上限63字符左右，这里超过62就截为61字符加省略号；真正状态详情仍在主窗口显示。
+    /// 菜单“接管/交还”是否可用由 status.Engaged || canTakeOver 决定。
+    /// </summary>
     public void UpdateStatus(LinkStatus status, bool canTakeOver, bool manualHandbackLocked)
     {
         if (_disposed) return;
@@ -76,6 +90,7 @@ public sealed class TrayIcon : IDisposable
         _notifyIcon.Text = tip;
     }
 
+    // 先隐藏再释放 NotifyIcon 避免残留幽灵托盘图标，然后依次释放菜单与自有 Icon；重复 Dispose 安全。
     public void Dispose()
     {
         if (_disposed) return;

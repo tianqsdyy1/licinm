@@ -27,6 +27,11 @@ internal static class Program
     }
 }
 
+/// <summary>
+/// 界面进程的组合根与消息循环上下文：创建并拥有 PlaybackService、UpdateService、MainWindow、TrayIcon，
+/// 把托盘/单实例/后台状态统一排到 WinForms UI 线程。MainWindow 只负责显示与交互，不直接操作蓝牙或网络；
+/// 退出时由这里按顺序停动画/托盘、交还音频并释放资源。改界面布局通常不用碰本类，改托盘菜单、启动显示方式或窗体生命周期才需要看。
+/// </summary>
 public sealed class LicinmContext : ApplicationContext
 {
 #if LICINM_TESTING
@@ -37,6 +42,8 @@ public sealed class LicinmContext : ApplicationContext
     private const string ShowEventName = @"Local\licinm.AudioBridge.Show.v1";
 #endif
 
+    // 不可见的 UI 锚点：构造上下文时先强制创建 WinForms 句柄以安装 WindowsFormsSynchronizationContext，
+    // 这样 MainWindow 还没显示/后台安静启动时，蓝牙与更新回调也有正确的 UI 调度目标。
     private readonly Control _uiAnchor;
     private readonly SynchronizationContext _uiContext;
     private PlaybackService? _service;
@@ -54,6 +61,7 @@ public sealed class LicinmContext : ApplicationContext
 
     public LicinmContext(string[] args)
     {
+        // --background 只表示首次不显示主窗，仍驻留托盘并初始化音频/更新。普通启动在 InitializeAsync 中显示窗体。
         bool startHidden = args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
         _uiAnchor = new Control();
         _ = _uiAnchor.Handle;
@@ -86,6 +94,7 @@ public sealed class LicinmContext : ApplicationContext
             _settings = SettingsStore.Load();
             _service = new PlaybackService(_uiContext) { AutoRepairSilence = _settings.AutoRepairSilence };
             _updater = new UpdateService(_settings);
+            // 窗口和托盘都只发事件，不互相直接调用；下面的接线就是全部界面动作的去向。
             _window = new MainWindow(_service, _settings, _updater);
             _tray = new TrayIcon();
             _window.ExitRequested += BeginExit;
@@ -93,6 +102,7 @@ public sealed class LicinmContext : ApplicationContext
             _service.StatusChanged += OnPlaybackStatusChanged;
             _service.DevicesChanged += OnPlaybackDevicesChanged;
             _updater.RestartRequested += OnUpdateRestartRequested;
+            // 托盘事件来自另一线程回调：全部经 PostToUi 投递；ShowRequested 无论双击、菜单还是单实例信号最终都进入 MainWindow.ShowMainWindow。
             _tray.ShowRequested += () => PostToUi(ShowMainWindow);
             _tray.ToggleRequested += () => PostToUi(() => _ = ToggleFromTrayAsync());
             _tray.LogRequested += () => PostToUi(OpenLogsFromTray);
@@ -157,6 +167,10 @@ public sealed class LicinmContext : ApplicationContext
 
     private bool _footprintLogged;
 
+    /// <summary>
+    /// 把任意后台回调排队到已安装的 WinForms 同步上下文并吞掉退出后的投递；执行动作异常交给统一 UI 异常处理。
+    /// 不要在这里直接改控件或从后台线程 new/Dispose 窗体。
+    /// </summary>
     private void PostToUi(Action action)
     {
         if (_exiting) return;
@@ -301,6 +315,7 @@ public sealed class LicinmContext : ApplicationContext
         PostToUi(() =>
         {
             if (_exiting || _window == null) return;
+            // 更新前记住界面可见性：原本托盘/最小化则新版 --background 安静启动，原本在主窗则保留可见；不改变用户布局。
             bool restartHidden = !_window.Visible || _window.WindowState == FormWindowState.Minimized;
             if (!UpdateInstaller.TryLaunch(downloadedExe, restartHidden, out string error))
             {
@@ -328,6 +343,10 @@ public sealed class LicinmContext : ApplicationContext
 
     private void OnThreadException(object sender, ThreadExceptionEventArgs e) => HandleUiException(e.Exception);
 
+    /// <summary>
+    /// 唯一正式退出路径：先禁止重入并解除更新订阅（避免退出中又被要求重启），撤托盘与隐藏窗体（阻止关闭键再藏回），
+    /// 再释放 PlaybackService（交还手机音频），注销单实例事件/互斥体并结束 ApplicationContext 消息循环；各步均容错避免残留进程。
+    /// </summary>
     private void BeginExit()
     {
         if (_exiting) return;

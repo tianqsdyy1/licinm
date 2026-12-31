@@ -9,70 +9,101 @@ using LinkState = licinm.Models.LinkState;
 
 namespace licinm;
 
+/// <summary>
+/// licinm 的唯一主窗口，也是整个界面改造的中心文件。界面分成三层，改外观时要一起看：
+/// 1) BuildControls/LayoutControls 创建并摆放真正可点击的 WinForms 子控件（按钮、开关、设备选择器）；
+/// 2) PaintRail/PaintMain/PaintStage/PaintCards/PaintUpdatePanel 直接绘制背景、标题、声波、卡片和装饰；
+/// 3) ApplyStatus/SetChip/UpdateOutputCard/UpdateActions/UpdateUpdateButton 把后台状态翻译成文案与配色。
+/// 子控件的外观在 Controls/SoftButton.cs、SoftToggle.cs、DevicePicker.cs；托盘在 Services/TrayIcon.cs；
+/// 圆角在 Services/WindowCorners.cs。窗口只消费 PlaybackService 与 UpdateService 的状态，不在这里直接操作蓝牙或网络。
+/// </summary>
 public sealed class MainWindow : Form
 {
-    private static readonly Color RailTop = Color.FromArgb(17, 57, 63);
-    private static readonly Color RailSurface = Color.FromArgb(13, 65, 67);
-    private static readonly Color Paper = Color.FromArgb(249, 242, 232);
-    private static readonly Color Ink = Color.FromArgb(23, 54, 56);
-    private static readonly Color MutedInk = Color.FromArgb(96, 119, 118);
-    private static readonly Color PlayingInk = Color.FromArgb(17, 110, 92);
-    private static readonly Color WarmInk = Color.FromArgb(138, 99, 45);
-    private static readonly Color WarningInk = Color.FromArgb(154, 72, 47);
-    private static readonly Color DarkAction = Color.FromArgb(20, 89, 86);
-    private static readonly Color WarmAction = Color.FromArgb(255, 208, 160);
-    private static readonly Color UpdatePanel = Color.FromArgb(255, 253, 247);
+    // ── 全局基础色板 ─────────────────────────────────────────────────────────────
+    // 这些常量只覆盖最常用的主色；各控件属性、状态胶囊、舞台渐变和卡片内还有自己的 Color.FromArgb。
+    // 换整套皮肤时应按 docs/redesign-guide.md 的配色清单连同那些局部颜色一起改，不能只替换这十一行。
+    // RailTop → RailSurface：左侧深青栏的垂直渐变两端；RailSurface 同时是侧栏按钮和开关要匹配的局部底色。
+    // Paper：右侧暖米白底和标题栏空白；Ink：主标题、正文和暖色按钮上的深字。
+    // MutedInk：安静/次要状态；PlayingInk：成功/播放绿色；WarmInk：暖色提醒；WarningInk：错误、静音或需注意。
+    // DarkAction：主操作按钮的深青底；WarmAction：交还按钮与卸载入口的暖桃强调；UpdatePanel：更新条的乳白卡底。
+    private static readonly Color RailTop = Color.FromArgb(17, 57, 63);       // 侧栏顶部深青，纵向渐变起点
+    private static readonly Color RailSurface = Color.FromArgb(13, 65, 67);   // 侧栏下部底色，也是侧栏按钮/开关的覆盖底色
+    private static readonly Color Paper = Color.FromArgb(249, 242, 232);     // 主区暖米白画布与主区按钮背景
+    private static readonly Color Ink = Color.FromArgb(23, 54, 56);           // 主区标题、主要文字、暖桃按钮上的深字
+    private static readonly Color MutedInk = Color.FromArgb(96, 119, 118);   // 次要状态/说明的灰青字
+    private static readonly Color PlayingInk = Color.FromArgb(17, 110, 92);  // 正在播放/成功的绿色强调字
+    private static readonly Color WarmInk = Color.FromArgb(138, 99, 45);     // 修复/提示等暖色文字
+    private static readonly Color WarningInk = Color.FromArgb(154, 72, 47);  // 需要处理/失败的红褐警示字
+    private static readonly Color DarkAction = Color.FromArgb(20, 89, 86);   // 主操作钮与更新按钮的深青底
+    private static readonly Color WarmAction = Color.FromArgb(255, 208, 160); // “交还手机声音”暖桃底、卸载入口暖色字
+    private static readonly Color UpdatePanel = Color.FromArgb(255, 253, 247); // 更新状态条浅暖白底
 
+    // ── 非界面服务：窗口只读取和订阅，不负责释放 ─────────────────────────────────
     /// <summary>界面刷新所需的音频服务和用户偏好；窗口不拥有它们，由 App 统一释放。</summary>
     private readonly PlaybackService _service;
     private readonly AppSettings _settings;
     private readonly UpdateService _updater;
+
+    // ── 真实 WinForms 子控件：有独立 HWND/点击区，位置由 LayoutControls 用 P(...) 转成物理像素 ──
+    // 它们继承系统控件行为（Tab、键盘、焦点、可访问性），只把外观交给 Controls/ 下的自绘类。
     private readonly DevicePicker _devicePicker = new();
-    private readonly SoftButton _refreshButton = new();
-    private readonly SoftButton _primaryButton = new();
-    private readonly SoftButton _secondaryButton = new();
-    private readonly SoftButton _logsButton = new();
-    private readonly SoftButton _exitButton = new();
-    private readonly SoftButton _uninstallButton = new();
-    private readonly SoftButton _updateButton = new();
-    private readonly SoftButton _minimizeButton = new();
-    private readonly SoftButton _closeButton = new();
+    private readonly SoftButton _refreshButton = new();     // 设备下拉框右侧的纯图标刷新键
+    private readonly SoftButton _primaryButton = new();     // 主操作：接管手机音频 / 交还手机声音
+    private readonly SoftButton _secondaryButton = new();   // 次操作：刷新设备 / 修复无声 / 重新连接 / 立即重试
+    private readonly SoftButton _logsButton = new();        // 侧栏底部“运行日志”
+    private readonly SoftButton _exitButton = new();        // 侧栏底部“退出 licinm”
+    private readonly SoftButton _uninstallButton = new();   // 侧栏“卸载 licinm…”，只发 UninstallRequested
+    private readonly SoftButton _updateButton = new();      // 更新条右侧的检查/下载/重试按钮
+    private readonly SoftButton _minimizeButton = new();    // 自绘标题区右侧的最小化按钮
+    private readonly SoftButton _closeButton = new();       // 最右侧窗口按钮；默认隐藏到托盘，不是退出进程
     /// <summary>侧栏的五个开关都是自绘 SoftToggle；要改文案、尺寸或配色，请看 Controls/SoftToggle.cs 和 ConfigureToggle。</summary>
     private readonly SoftToggle _autoRepairToggle = new();
     private readonly SoftToggle _autoTakeToggle = new();
     private readonly SoftToggle _startupToggle = new();
     private readonly SoftToggle _periodicUpdateToggle = new();
     private readonly SoftToggle _autoUpdateToggle = new();
+    // 动画计时器每 55ms 触发一次，只重绘舞台；窗口隐藏或最小化时停表，减少后台 CPU 与工作集。
     private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 55 };
+    // 单调高精度秒表用于计算波形相位与帧间隔，不依赖系统时间，不会因校时跳变。
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    // 下拉框当前展示的设备顺序，和 _service.Devices 对象列表解耦；按设备 ID 找回选中项，不保存额外音频对象。
     private readonly List<string> _rosterIds = new();
+    // 49 支圆头波形笔的缓存；同一状态色组复用，切换 LinkState 的颜色组时才重建并释放旧笔。
     private Pen[] _barPens = Array.Empty<Pen>();
     private StageColors? _barState;
+    // 版本号从程序集元数据读取，显示在侧栏左下；不要在界面代码里手写发布版本。
     private readonly string _version = "licinm  ·  v" + (typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
 
-    private readonly Font _fBrand = new("Microsoft YaHei UI", 33f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fBrandSub = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fSlogan = new("Microsoft YaHei UI", 23f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fRailLabel = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fRailHint = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fHeadline = new("Microsoft YaHei UI", 34f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fDetail = new("Microsoft YaHei UI", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fEyebrow = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fChip = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fBadge = new("Microsoft YaHei UI", 12.5f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fStageCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fCardCaption = new("Microsoft YaHei UI", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fLevel = new("Microsoft YaHei UI", 24f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fDb = new("Microsoft YaHei UI", 18f, FontStyle.Bold, GraphicsUnit.Pixel);
-    private readonly Font _fUnit = new("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fOutputCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fFooter = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fUpdateText = new("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel);
-    private readonly Font _fTagline = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);
+    // ── 自绘文字使用的字体 ───────────────────────────────────────────────────────
+    // 全部是窗口持有、在 Dispose 统一释放的 Font；单位 Pixel 表示逻辑像素而不是磅值，字体族为微软雅黑 UI。
+    // OnPaint 已把 Graphics 按 DeviceDpi/96 整体缩放，所以这里继续写逻辑字号；换字体族时这一组要一起换。
+    private readonly Font _fBrand = new("Microsoft YaHei UI", 33f, FontStyle.Bold, GraphicsUnit.Pixel);          // 侧栏“licinm”字标
+    private readonly Font _fBrandSub = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold, GraphicsUnit.Pixel);      // 品牌下标“LICINM”
+    private readonly Font _fSlogan = new("Microsoft YaHei UI", 23f, FontStyle.Bold, GraphicsUnit.Pixel);         // 侧栏两行口号
+    private readonly Font _fRailLabel = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);      // “接管哪一台”“偏好”
+    private readonly Font _fRailHint = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);  // 侧栏说明小字
+    private readonly Font _fHeadline = new("Microsoft YaHei UI", 34f, FontStyle.Bold, GraphicsUnit.Pixel);       // 主区大标题
+    private readonly Font _fDetail = new("Microsoft YaHei UI", 15f, FontStyle.Regular, GraphicsUnit.Pixel);      // 标题下状态说明
+    private readonly Font _fEyebrow = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);        // “此刻的声音”
+    private readonly Font _fChip = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);           // 右上状态胶囊文字
+    private readonly Font _fBadge = new("Microsoft YaHei UI", 12.5f, FontStyle.Bold, GraphicsUnit.Pixel);        // 舞台左上状态徽章
+    private readonly Font _fStageCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel); // 舞台右下小字
+    private readonly Font _fCardCaption = new("Microsoft YaHei UI", 13f, FontStyle.Regular, GraphicsUnit.Pixel); // 卡片/更新条小标题
+    private readonly Font _fLevel = new("Microsoft YaHei UI", 24f, FontStyle.Bold, GraphicsUnit.Pixel);          // 电平卡主状态字
+    private readonly Font _fDb = new("Microsoft YaHei UI", 18f, FontStyle.Bold, GraphicsUnit.Pixel);             // 实时 dBFS 数值
+    private readonly Font _fUnit = new("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);        // “dBFS”单位
+    private readonly Font _fOutputCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel); // 输出卡说明
+    private readonly Font _fFooter = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);    // 底部隐私说明
+    private readonly Font _fUpdateText = new("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel); // 更新状态消息
+    private readonly Font _fTagline = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);   // 版本号与右下标语
 
+    // ── 服务状态与短期交互标志 ───────────────────────────────────────────────────
+    // _status 是最近一次从 PlaybackService 收到的状态快照；绘制只读由它衍生的界面文案，不直接访问硬件。
     private LinkStatus _status;
+    // 以下两个只用于判断接通/阶段是否发生变化，以便更新按钮和设备下拉；不是业务状态的来源。
     private LinkState? _lastState;
     private bool? _lastEngaged;
+    // 构造时恢复开关期间先关闭 _settingsReady，防止 CheckedChanged 把初始化写回设置；其余短标志用于防重入、关闭和一次性提示。
     private bool _settingsReady;
     private bool _loadedOnce;
     private bool _rosterReady;
@@ -81,10 +112,15 @@ public sealed class MainWindow : Form
     private bool _allowClose;
     private bool _closeNoticeShown;
     private bool _restrictedNoticeShown;
+    // 程序性同步下拉索引时置位，避免把“刷新列表后的选中”误当用户点击；_detailOverride 是覆盖默认说明的一次性文案，下次状态推送清空。
     private bool _suppressSelection;
     private string? _detailOverride;
+    // UpdateService 的状态快照，只驱动更新条文字和按钮；下载/检查任务本身不在此运行。
     private UpdateStatus _updateStatus;
 
+    // ── 每次状态推送后生成的显示快照 ─────────────────────────────────────────────
+    // ApplyStatus / SetChip / UpdateOutputCard 先算好文案和颜色，PaintMain / PaintStage / PaintCards 只读取；
+    // 这样绘制热路径不用反复分支业务状态，也不分配新的颜色字符串。
     private Color _chipBg;
     private Color _chipFg;
     private Color _chipDot;
@@ -97,18 +133,24 @@ public sealed class MainWindow : Form
     private string _outputCaption = "";
     private Color _outputIconBg;
     private Color _outputIconColor;
+    // 输出设备名过长时 UpdateOutputCard 从 19 逻辑像素逐次降到最低 14，并重建 _fOutputTitle；旧字体必须先 Dispose。
     private float _outputTitleSize = 19f;
     private Font _fOutputTitle;
 
+    // ── 纯视觉动画量（不参与真实音频测量）────────────────────────────────────────
+    // _flowPhase 是波形相位；_flowEnergy 随连接阶段缓动；显示电平来自 _status.Peak 平滑后的 _displayedPeak/_meterLevel。
     private float _flowPhase;
     private float _flowEnergy = 0.12f;
     private float _displayedPeak;
     private float _meterLevel;
     private double _lastAnimSeconds;
 
-    // 布局约定：窗口是固定尺寸的工具面板，不再按工作区取舍大小、不提供拖拽缩放或最大化。
-    // 所有坐标和字号均以 96 DPI 的逻辑像素书写，只有 P(...) 在交给 WinForms 前换算成物理像素；
-    // GDI+ 的画笔仍用逻辑坐标，所以改设计稿时应同时检查 LayoutControls（控件位置）和 Paint*（自绘部分）。
+    // ── 设计稿尺寸与坐标规则 ─────────────────────────────────────────────────────
+    // 窗口是固定 1100×780 逻辑像素的工具面板：不按宽度重排侧栏，也不提供最大化；实际边缘缩放会保持几何比例并改变可见范围。
+    // 默认物理大小 = 设计逻辑尺寸 × DeviceDpi/96；例如 150% 缩放的 2560×1440 屏上为 1650×1170。
+    // 只有 WinForms 子控件的物理 Bounds 经 P(...) 换算；窗口 OnPaint 先整体 ScaleTransform 再直接用逻辑坐标。
+    // 三段宽度关系固定：侧栏0～RailWidth(300)，主区从338开始（留38边距），最右留38；两卡右卡宽294、间距18。
+    // 改设计稿时必须同时检查 LayoutControls（真实点击区）、OnPaint/Paint*（自绘背景内容）和 OnAnimationTick（局部刷新矩形）。
     private const int DesignWidth = 1100;
     private const int DesignHeight = 780;
     private const int RailWidth = 300;
@@ -121,6 +163,9 @@ public sealed class MainWindow : Form
         _updateStatus = updater.Current;
         _fOutputTitle = new Font("Microsoft YaHei UI", _outputTitleSize, FontStyle.Bold, GraphicsUnit.Pixel);
         _status = _service.Current;
+        // ── 窗体本身的外框与绘制方式 ──────────────────────────────────────────────
+        // 不交给系统画标题栏/边框，也不启用 WinForms 自动缩放：DPI 换算统一由下方 P(...) 与 OnPaint 的 ScaleTransform 完成。
+        // 自绘需要整个客户区、双缓冲防闪烁，并在窗口大小变化时重绘；真正圆角由 OnHandleCreated/OnResize 调用 WindowCorners。
         Text = "licinm";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
@@ -130,17 +175,22 @@ public sealed class MainWindow : Form
         BackColor = Paper;
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        // 窗口左上角小图标直接取编译进 EXE 的 ApplicationIcon（Assets/licinm.ico）；侧栏大品牌标志是 PaintRail 手绘，二者无关。
         try
         {
             var path = Environment.ProcessPath;
             if (!string.IsNullOrEmpty(path)) Icon = Icon.ExtractAssociatedIcon(path);
         }
         catch { }
+        // 先创建真实子控件和事件，再强制取得 Handle：即使 --background 从未显示窗口，托盘/消息循环所需句柄也已存在。
+        // 取得句柄时窗口还是默认尺寸，所以真正的首次居中延迟到 ShowMainWindow → CenterForFirstShow 再做。
         BuildControls();
         _ = Handle;
         ClientSize = new Size(P(DesignWidth), P(DesignHeight));
         LayoutControls();
 
+        // 把已保存偏好映射到开关时先抑制事件，避免切换 Checked 立刻触发 OnPreferenceChanged 又保存/配置一遍。
+        // 全页仅“定期检查更新”默认开启；若 IsNewProfile 且注册表有遗留启动项，在这里清理，旧配置文件不经过该分支。
         _settingsReady = false;
         _autoRepairToggle.Checked = _settings.AutoRepairSilence;
         _autoTakeToggle.Checked = _settings.AutoTakeOverOnStartup;
@@ -161,21 +211,29 @@ public sealed class MainWindow : Form
         }
         _settingsReady = true;
 
+        // 三类状态源都转成界面更新；设备/播放/更新事件可能来自后台线程，各自的 On...Changed 会切回 UI 线程。
         _service.DevicesChanged += OnDevicesChanged;
         _service.StatusChanged += OnStatusChanged;
         _updater.StatusChanged += OnUpdateStatusChanged;
         _animTimer.Tick += OnAnimationTick;
         _lastAnimSeconds = _clock.Elapsed.TotalSeconds;
+        // 初次同步：先填充设备下拉，再应用当前状态文案，确保第一次绘制时所有显示快照已初始化。
         UpdateDeviceRoster();
         ApplyStatus(_status);
     }
 
+    // 窗口不直接持有 App/托盘对象，通过事件把“隐藏、退出、请求卸载”交给 App；正式关闭时 App 先调用 AllowClose。
     public event Action? HideToTrayRequested;
     public event Action? ExitRequested;
     public event Action? UninstallRequested;
 
     public void AllowClose() => _allowClose = true;
 
+    /// <summary>
+    /// 一次性创建全部真实子控件、绑定事件并按用途设外观。改设计时可把控件分四组理解：
+    /// 设备区（下拉+刷新）、主操作区（接管/交还+次按钮）、侧栏（日志/退出/卸载+五开关）、右上窗口按钮与更新按钮。
+    /// 绘制型的侧栏品牌、状态胶囊、卡片和页脚不在这里创建，而在 Paint* 中画，因此不是可聚焦控件也不能直接点。
+    /// </summary>
     private void BuildControls()
     {
         _devicePicker.Name = "DeviceCombo";
@@ -238,6 +296,7 @@ public sealed class MainWindow : Form
         Controls.AddRange(new Control[] { _devicePicker, _refreshButton, _logsButton, _exitButton, _uninstallButton, _primaryButton, _secondaryButton, _updateButton, _minimizeButton, _closeButton, _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle });
     }
 
+    /// <summary>更新条右侧按钮的专用配色：深青底白字、禁用时灰绿色，图标名会随更新阶段由 UpdateUpdateButton 切换。</summary>
     private void ConfigureUpdateButton()
     {
         _updateButton.Name = "UpdateButton";
@@ -256,6 +315,10 @@ public sealed class MainWindow : Form
         _updateButton.Click += OnUpdateClick;
     }
 
+    /// <summary>
+    /// 侧栏文字/图标按钮的主题：普通、悬停、按下的底色都取自深青栏附近，文字为浅青白；square=true 用于仅图标的刷新键。
+    /// 卸载按钮在这里只继承通用侧栏色，BuildControls 随后单独把文字改成暖桃色作为强调。
+    /// </summary>
     private static void ConfigureRailButton(SoftButton b, string name, string text, string icon, string accessible, bool square)
     {
         b.Name = name;
@@ -273,6 +336,10 @@ public sealed class MainWindow : Form
         b.IconSize = square ? 18f : 17f;
     }
 
+    /// <summary>
+    /// 主区操作按钮的初始主题：深青底白字，背景色设为 Paper 以与主区融在一起。
+    /// 主按钮处于“交还”阶段时由 UpdateActions 换成暖桃底深色字；次按钮保留这里的白色/描边覆盖配色。
+    /// </summary>
     private static void ConfigureActionButton(SoftButton b, string name, string text, string icon)
     {
         b.Name = name;
@@ -286,6 +353,10 @@ public sealed class MainWindow : Form
         b.IconSize = 17f;
     }
 
+    /// <summary>
+    /// 自绘标题栏上的最小化/关闭键：没有文字，只有 15 逻辑像素图标；底色随 Paper 透明融入，不用 Tab 抢占导航。
+    /// 关闭键的悬停/按下暖红覆盖在 BuildControls 中单独设置；按钮图标由 DrawIcon 的 minimize/close 分支绘制。
+    /// </summary>
     private static void ConfigureWindowButton(SoftButton b, string name, string accessible, string icon)
     {
         b.Name = name;
@@ -314,6 +385,10 @@ public sealed class MainWindow : Form
         t.ForeColor = Color.FromArgb(233, 244, 238);
     }
 
+    /// <summary>
+    /// 把 96 DPI 设计稿的逻辑像素换成当前窗口 DPI 的物理像素，只用于 WinForms 控件的 Bounds/坐标。
+    /// 自绘 Graphics 已整体缩放，内部不要再对 DrawString/矩形套 P(...)，否则同一位置会被放大两次。
+    /// </summary>
     private int P(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
 
     /// <summary>
@@ -326,42 +401,56 @@ public sealed class MainWindow : Form
         if (_devicePicker == null || !IsHandleCreated) return;
         int w = ClientSize.Width;
         if (w <= 0) return;
+        // 设备区位于侧栏标题和口号下方：选择框 x=28,y=228,200×42；纯图标刷新键紧邻右侧，留8间隙，40×42。
+        // 这两个值要和 PaintRail 中 y=195 的标签、y=285 起的说明留出间距；改高度时别让文字压到选择框。
         _devicePicker.Bounds = new Rectangle(P(28), P(228), P(200), P(42));
         _refreshButton.Bounds = new Rectangle(P(236), P(228), P(40), P(42));
 
-        // 侧栏五个开关从 y=370 起，每行 44 高、步距 48；PaintRail 中的「偏好」标题也按这个起点画。
+        // 侧栏五个开关从 y=370 起，每行 44 高、步距 48（行间空白4）；宽260、x20。PaintRail 中的「偏好」标题按 toggleTop-30 画。
         int toggleTop = P(RailToggleTop);
         SoftToggle[] toggles = { _autoRepairToggle, _autoTakeToggle, _startupToggle, _periodicUpdateToggle, _autoUpdateToggle };
         for (int i = 0; i < toggles.Length; i++)
             toggles[i].Bounds = new Rectangle(P(20), toggleTop + P(RailToggleStride * i), P(260), P(RailToggleHeight));
 
+        // 侧栏底部：日志与退出各125×38，并排放在 y=780-83=697，x=24/151；卸载在 y=638，宽252、高34，位于二者上方并与分隔线留空。
         int railButtonY = P(DesignHeight - 83);
         _logsButton.Bounds = new Rectangle(P(24), railButtonY, P(125), P(38));
         _exitButton.Bounds = new Rectangle(P(151), railButtonY, P(125), P(38));
         _uninstallButton.Bounds = new Rectangle(P(24), P(RailUninstallTop), P(252), P(34));
 
+        // 自绘右上窗口键：两个38×34，y=20，距右边40；绘制状态胶囊时用相同起点 winStart -14 作为避让基准。
         int winY = P(20), bw = P(38), bh = P(34);
         int winStart = w - P(40) - bw * 2;
         _minimizeButton.Bounds = new Rectangle(winStart, winY, bw, bh);
         _closeButton.Bounds = new Rectangle(winStart + bw, winY, bw, bh);
 
+        // 主操作区：左沿固定 x=338；y 跟随标题下正文行数（StageTop/StageHeight）下移19。
+        // 主按钮200×46，次按钮从主按钮左侧加218（间隙18）起、156×46；与 PaintMain/PaintCards 的舞台和卡片位置同源。
         int stageY = StageTop(null);
         int actionsY = P(stageY + StageHeightFor(CountDetailLines(null)) + 19);
         int mainX = P(338);
         _primaryButton.Bounds = new Rectangle(mainX, actionsY, P(200), P(46));
         _secondaryButton.Bounds = new Rectangle(mainX + P(218), actionsY, P(156), P(46));
 
+        // 更新条在卡片下方16；按钮124×38，垂直居中并靠条右边内缩18（rect.Right-142），实际点击区随 UpdatePanelRect 一起动。
         var updateRect = UpdatePanelRect(null);
         _updateButton.Bounds = new Rectangle(P(updateRect.Right - 142f), P(updateRect.Y + (updateRect.Height - 38f) / 2f), P(124), P(38));
     }
 
-    // 以下是固定设计稿的共用坐标。改侧栏偏好区高度或卡片下方更新条时，让 LayoutControls 和绘制共用常量，避免漂移。
+    // ── 固定设计稿的共用几何常量（逻辑像素）──────────────────────────────────────
+    // 偏好区：第一行 y=370，每行高44，下一行起点加48；卸载入口 y=638；更新条高度72。
+    // LayoutControls（点击区）与 PaintRail/PaintUpdatePanel 等（自绘外观）都读这些常量，改一处不会造成点击区与外观漂移。
     private const float RailToggleTop = 370f;
     private const float RailToggleHeight = 44f;
     private const float RailToggleStride = 48f;
     private const float RailUninstallTop = 638f;
     private const float UpdatePanelHeight = 72f;
 
+    /// <summary>
+    /// 更新条的逻辑矩形：x=侧栏300+38，宽=总宽-侧栏-两侧76（即724），高72。
+    /// y = StageTop + 舞台高 + 86（舞台到卡片间距）+ 139（卡片高）+ 16（卡片到更新条间距），随正文行数上下移动。
+    /// g 非空时用实际字体测量行数，布局阶段用近似行数；传进来只为共享同一竖向节奏，不在这里绘制。
+    /// </summary>
     private RectangleF UpdatePanelRect(Graphics? g)
     {
         float x = RailWidth + 38f;
@@ -371,9 +460,15 @@ public sealed class MainWindow : Form
         return new RectangleF(x, y, width, UpdatePanelHeight);
     }
 
+    // 主标题下正文决定舞台起点：单行 y=162，每多一行下移21；舞台高通常200，正文到三行时压到176，给下方卡片和更新条让位。
     private int StageTop(Graphics? g) => 162 + (CountDetailLines(g) - 1) * 21;
     private int StageHeightFor(int lines) => lines >= 3 ? 176 : 200;
 
+    /// <summary>
+    /// 估算/实测状态说明会占几行（1～3），供舞台、按钮和更新条的纵向布局共用。
+    /// 真正绘制时传 Graphics 用 _fDetail 实际测量；只排 WinForms 子控件时 g=null，按字数与可用宽度近似，避免重入布局。
+    /// 可用宽度固定为主区宽（ClientSize 物理宽减左376逻辑像素），不要在这里另设换行宽度。
+    /// </summary>
     private int CountDetailLines(Graphics? g)
     {
         string detail = _detailOverride ?? _status.Detail;
@@ -391,6 +486,10 @@ public sealed class MainWindow : Form
         return Math.Clamp(approx, 1, 3);
     }
 
+    /// <summary>
+    /// 只有窗口可见且未最小化、也未进入正式退出时才运行55ms动画计时器；隐藏到托盘或最小化即停止，
+    /// 避免不可见时反复重绘和唤醒 CPU。重新显示时重置时间基准，防止一次补上很久的动画相位。
+    /// </summary>
     private void UpdateAnimationState()
     {
         bool active = Visible && WindowState != FormWindowState.Minimized && !_allowClose;
@@ -408,6 +507,7 @@ public sealed class MainWindow : Form
         UpdateAnimationState();
     }
 
+    // 真正显示后才启动动画，并一次性做设备枚举/可选自动接管；后台启动时这一步由 App 直接调用 EnsureInitializedAsync。
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
@@ -430,6 +530,10 @@ public sealed class MainWindow : Form
         Location = new Point(x, y);
     }
 
+    /// <summary>
+    /// 所有“打开窗口”的入口（普通启动、托盘双击/菜单、再次运行程序触发的单实例信号）最终都走这里。
+    /// 首次显示先居中；隐藏的先 Show，最小化的恢复为 Normal，再激活置前并重新打开可见时的动画计时。
+    /// </summary>
     public void ShowMainWindow()
     {
         if (_allowClose) return;
@@ -562,6 +666,10 @@ public sealed class MainWindow : Form
         _devicePicker.Invalidate();
     }
 
+    /// <summary>
+    /// 五个自绘开关的统一变更入口：先写入 _settings 并执行对应副作用（噪声修复、更新计划、开机启动注册表），
+    /// 再原子保存 settings.json。开机启动注册失败要把开关回滚到真实注册状态并提示；_settingsReady=false 时用于抑制初始化回调。
+    /// </summary>
     private void OnPreferenceChanged(object? sender, EventArgs e)
     {
         if (!_settingsReady) return;
@@ -607,6 +715,10 @@ public sealed class MainWindow : Form
         }
     }
 
+    /// <summary>
+    /// 更新条按钮的唯一点击入口：检查/下载/替换中的忙碌状态直接忽略重复点击；
+    /// 已发现待安装版本时走“下载并应用”，否则（包括失败重试）手动触发一次检查。所有状态文案由 UpdateService 回推。
+    /// </summary>
     private async void OnUpdateClick(object? sender, EventArgs e)
     {
         if (_updateStatus.Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.ReadyToRestart) return;
@@ -695,6 +807,10 @@ public sealed class MainWindow : Form
         }
     }
 
+    /// <summary>
+    /// 点右上自绘关闭键时：普通情况只取消关闭事件并 Hide 到托盘，真正退出由 ExitRequested/托盘菜单触发；
+    /// 低完整性权限没有托盘可回，改为最小化；_allowClose 只由 App 正式退出时设置，此时放行真正关闭。
+    /// </summary>
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (_allowClose)
@@ -795,6 +911,7 @@ public sealed class MainWindow : Form
         }
     }
 
+    // 服务可在后台线程发状态；WinForms 控件只能在创建它的 UI 线程碰，所以 InvokeRequired 时用 BeginInvoke 异步切回。
     private void OnStatusChanged(LinkStatus status)
     {
         if (IsDisposed || !IsHandleCreated) return;
@@ -806,6 +923,11 @@ public sealed class MainWindow : Form
         ApplyStatus(status);
     }
 
+    /// <summary>
+    /// 播放状态到界面显示的核心翻译层：同一个 LinkState 会更新右上胶囊、舞台标语、电平卡主文案、输出卡文案与图标色、
+    /// 主/次按钮和更新键，然后触发布局与整窗重绘。这里不改播放服务状态，只是把 _status 的快照拆给各绘制函数。
+    /// 若重设计要增减状态文案，优先改本方法、SetChip、UpdateOutputCard、UpdateActions 和 StageFor；StageColors 同步调色。
+    /// </summary>
     private void ApplyStatus(LinkStatus s)
     {
         _status = s;
@@ -851,6 +973,10 @@ public sealed class MainWindow : Form
         if (IsHandleCreated) Invalidate();
     }
 
+    /// <summary>
+    /// 每个连接阶段在右上角状态胶囊中使用的四元组：底色、文字色、指示点色、文案。
+    /// 舞台左上徽章也复用这里的文字色和点色；改 LinkState 时记得让这个 switch 覆盖新状态。
+    /// </summary>
     private void SetChip(LinkStatus s)
     {
         (_chipBg, _chipFg, _chipDot, _chipText) = s.State switch
@@ -867,6 +993,11 @@ public sealed class MainWindow : Form
         };
     }
 
+    /// <summary>
+    /// 右侧“声音最后去哪里”卡片的数据准备：按阶段选择标题、说明和扬声器图标的底色/前景色。
+    /// 说明中的 '\n' 是主动断行而不是装饰，PaintCards 用固定高度52、无裁剪的 GenericTypographic 绘制，重新包装前要核对三行是否还在卡片内。
+    /// 输出设备名较长时从19逻辑px逐次减0.5直到14，再重建 _fOutputTitle；这个动态字体由本方法拥有旧实例并释放。
+    /// </summary>
     private void UpdateOutputCard(LinkStatus s)
     {
         bool warning = false, neutral = false;
@@ -926,6 +1057,11 @@ public sealed class MainWindow : Form
         _fOutputTitle = new Font("Microsoft YaHei UI", _outputTitleSize, FontStyle.Bold, GraphicsUnit.Pixel);
     }
 
+    /// <summary>
+    /// 主/次操作按钮的外观状态机（只负责界面）：
+    /// 未接管时主键深青“接管手机音频/play”，次键“刷新设备/refresh”；已接管时主键暖桃“交还手机声音/stop”，
+    /// 次键按阶段显示修复无声/立即重试/重新连接或禁用。末尾总会调用 UpdateUpdateButton，保证更新条状态与按钮同步。
+    /// </summary>
     private void UpdateActions(LinkStatus s)
     {
         bool engaged = s.Engaged;
@@ -968,6 +1104,12 @@ public sealed class MainWindow : Form
         UpdateUpdateButton();
     }
 
+    /// <summary>
+    /// 55ms 界面动画：只推进舞台流光相位、能量和显示电平，不修改真实的音频电平/连接状态。
+    /// 按阶段设目标能量与相位速度，再用指数趋近把每帧步长 dt 夹到0.12秒以防卡顿后突跳。
+    /// 更新 dBFS 与电平条使用带阻尼的 _displayedPeak/_meterLevel，真实来源是 LinkState.Playing 时的 _status.Peak。
+    /// 最后仅 Invalidate 舞台物理矩形，不整窗重绘；改舞台位置或大小必须同时改这里的 x/y/w/h。
+    /// </summary>
     private void OnAnimationTick(object? sender, EventArgs e)
     {
         double now = _clock.Elapsed.TotalSeconds;
@@ -1015,6 +1157,10 @@ public sealed class MainWindow : Form
 
     private bool _shapingCorners;
 
+    /// <summary>
+    /// 圆角半径按逻辑12px乘DPI；DWM 原生圆角由 WindowCorners.Apply 负责，在创建句柄和每次尺寸变化时刷新。
+    /// _shapingCorners 防止设置窗口区域触发重入；这是窗体真实外轮廓，不是 Paint 里画的背景假圆角。
+    /// </summary>
     private void RefreshWindowCorners()
     {
         if (_shapingCorners || !IsHandleCreated) return;
@@ -1049,6 +1195,13 @@ public sealed class MainWindow : Form
             m.Result = (IntPtr)HTCAPTION;
     }
 
+    /// <summary>
+    /// 整窗自绘入口，也是改界面时的总目录：
+    /// 先清 Paper 并设抗锯齿/高质量像素/文字抗锯齿，再统一 ScaleTransform(DeviceDpi/96)，之后全部用逻辑坐标。
+    /// 为了每55ms只重画波形舞台，动画 Tick 会 Invalidate 舞台的小矩形：当本次裁剪区域完全在舞台物理矩形内时，
+    /// 只重画舞台底和波形后返回；这个快捷路径假设舞台没有跨出主区且周边覆盖 Paper。移动/放大舞台必须同步 OnPaint 和 OnAnimationTick。
+    /// 普通重绘依次走 PaintRail（侧栏与品牌）和 PaintMain（标题/状态/舞台/卡片/更新条）；顶部窗口按钮等真实子控件由 WinForms 在之后画。
+    /// </summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -1057,9 +1210,11 @@ public sealed class MainWindow : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        // 舞台的物理裁剪矩形；右边留38逻辑像素、左x338，与 LayoutControls/PaintMain 固定主区相同。
         var stagePhysical = new Rectangle(P(338), P(StageTop(null)), ClientSize.Width - P(376), P(StageHeightFor(CountDetailLines(null))));
         if (Visible && e.ClipRectangle.Width > 0 && e.ClipRectangle.Height > 0 && stagePhysical.Contains(e.ClipRectangle))
         {
+            // 动画局部刷新分支：只重置本舞台区域和它周围2逻辑像素边，不重画整窗文案与卡片。
             g.ScaleTransform(s, s);
             float pw = ClientSize.Width / s;
             int ln = CountDetailLines(g);
@@ -1068,6 +1223,7 @@ public sealed class MainWindow : Form
             PaintStage(g, sr, ln, StageHeightFor(ln));
             return;
         }
+        // 完整绘制分支：只用逻辑像素；g 已经在物理输出上缩放，所以画布坐标是1100×780。
         g.ScaleTransform(s, s);
         float w = ClientSize.Width / s, h = ClientSize.Height / s;
         const float railW = 300f;
@@ -1075,6 +1231,11 @@ public sealed class MainWindow : Form
         PaintMain(g, w, h, railW);
     }
 
+    /// <summary>
+    /// 左侧深青栏：纵向渐变底、右上柔光圆、右下三个装饰圆环、左上品牌、三行口号、设备区标题/说明、偏好标题、底部分隔线和版本。
+    /// 这里的品牌标志是 GDI+ 临时绘制的圆角渐变方块+三根圆头竖条，只负责外观、不读取 Assets/licinm.ico，也不是可点击按钮。
+    /// 设备下拉、刷新、五个开关、日志/退出/卸载是真实子控件，会覆盖在本函数预先画好的同色区域上；改栏宽/坐标时 LayoutControls 要一起改。
+    /// </summary>
     private void PaintRail(Graphics g, float w, float h, float railW)
     {
         var rail = new RectangleF(0, 0, railW, h);
@@ -1087,6 +1248,8 @@ public sealed class MainWindow : Form
             g.DrawEllipse(ring, railW - 207f, h - 219f, 364f, 364f);
         }
 
+        // 自绘品牌：圆角方块 (28,29) 64×64，暖桃到珊瑚45°渐变；三条深青竖条居中、高分别为方块的32%/58%/43%，中心在31%/50%/69%。
+        // 这是窗口内美术标志。要换成图片/图标字体，只需替换这段并在窗口 Dispose 释放缓存 Bitmap，与 EXE/托盘图标互不影响。
         var brand = new RectangleF(28f, 29f, 64f, 64f);
         using (var bp = UiPaint.Round(brand, 19f))
         using (var bb = new LinearGradientBrush(new RectangleF(26f, 27f, 68f, 68f), Color.FromArgb(255, 207, 137), Color.FromArgb(244, 128, 101), 48f)) g.FillPath(bb, bp);
@@ -1101,6 +1264,7 @@ public sealed class MainWindow : Form
                 g.FillPath(bar, p);
             }
         }
+        // 文字标志与副标：主字标 x=118,y=33；全大写副标逐字加1.8px字距，起点(121,79)。
         DrawText(g, "licinm", _fBrand, Color.FromArgb(246, 250, 243), 118f, 33f);
         DrawSpaced(g, "LICINM", _fBrandSub, Color.FromArgb(166, 198, 190), 121f, 79f, 1.8f);
         DrawText(g, "把手机的声音，", _fSlogan, Color.FromArgb(246, 249, 242), 29f, 110f);
@@ -1114,8 +1278,15 @@ public sealed class MainWindow : Form
         DrawText(g, _version, _fTagline, Color.FromArgb(143, 188, 180), 28f, h - 30f);
     }
 
+    /// <summary>
+    /// 主区静态内容的完整绘制：左边 Paper 背景由 OnPaint 清好，此处按从上到下顺序画
+    /// ①“此刻的声音”橙点眉题 ②右上状态胶囊（避让真实窗口按钮）③动态大标题与说明信（_detailOverride 可临时覆盖）
+    /// ④按正文字行定位声波舞台 ⑤两卡（真实电平和输出目标）⑥更新条底板与状态文字。
+    /// 坐标都来自固定设计稿；标题、正文区、舞台、卡片间距（86）与更新条计算需一起调整。
+    /// </summary>
     private void PaintMain(Graphics g, float w, float h, float railW)
     {
+        // 主列 x=338，宽=724；winStart=984 是两个真实窗口键起点，胶囊放它左侧14px，因此不会压住最小化/关闭。
         float x = railW + 38f;
         float mainW = w - railW - 76f;
         float winStart = w - 40f - 38f * 2f;
@@ -1172,8 +1343,13 @@ public sealed class MainWindow : Form
         g.DrawString(_updateStatus.Message, _fUpdateText, text, new RectangleF(rect.X + 22f, rect.Y + 32f, rect.Width - 180f, 36f), format);
     }
 
+    /// <summary>音频舞台的5色主题：Bg1/Bg2为圆角底渐变起止，Bar1→Bar2→Bar3为49根波形柱从左到右的颜色过渡。</summary>
     private readonly record struct StageColors(Color Bg1, Color Bg2, Color Bar1, Color Bar2, Color Bar3);
 
+    /// <summary>
+    /// LinkState 到舞台五色的唯一映射；改变某个状态的气氛只改对应一行，波形与文字会读同一组色。
+    /// Cooldown 和未知状态走默认静默配色；新增状态时补一行，否则会落入默认而不是编译报错。
+    /// </summary>
     private static StageColors StageFor(LinkState state) => state switch
     {
         LinkState.Released => new(Color.FromArgb(0xDE, 0xEE, 0xE7), Color.FromArgb(0xF7, 0xE7, 0xD4), Color.FromArgb(0x2D, 0x7C, 0x78), Color.FromArgb(0x40, 0xA8, 0x98), Color.FromArgb(0xEC, 0xA1, 0x6B)),
@@ -1186,6 +1362,11 @@ public sealed class MainWindow : Form
         _ => new(Color.FromArgb(0xE3, 0xE9, 0xE7), Color.FromArgb(0xEF, 0xE8, 0xDB), Color.FromArgb(0x52, 0x7B, 0x76), Color.FromArgb(0x79, 0xA6, 0x9C), Color.FromArgb(0xCF, 0x9F, 0x7C))
     };
 
+    /// <summary>
+    /// 声波舞台：圆角24渐变底 + 被圆角路径裁剪的三条半透明白环 + 49根圆头渐变竖条 + 左上状态徽章 + 右下小标。
+    /// 柱高由 _flowEnergy 与多频正弦相位合成，纯装饰动画；真正“有声音”的判断在服务层，来自默认输出端点的实时峰值。
+    /// stageH=200时最大柱摆幅104，正文三行压到176时88；改舞台高度或边距时，徽章/副标与 OnAnimationTick 的局部刷新矩形要一起核对。
+    /// </summary>
     private void PaintStage(Graphics g, RectangleF rect, int lines, int stageH)
     {
         var sc = StageFor(_status.State);
@@ -1193,6 +1374,7 @@ public sealed class MainWindow : Form
         using (var bg = new LinearGradientBrush(new RectangleF(rect.X - 1f, rect.Y - 1f, rect.Width + 2f, rect.Height + 2f), sc.Bg1, sc.Bg2, 9f))
             g.FillPath(bg, path);
 
+        // 装饰圆环必须临时裁剪在舞台圆角内，画完恢复 Graphics 的裁剪/变换状态，避免污染后续徽章、文字或卡片。
         var saved = g.Save();
         g.SetClip(path, CombineMode.Intersect);
         float cy = rect.Y + 104f;
@@ -1202,6 +1384,8 @@ public sealed class MainWindow : Form
             g.DrawEllipse(orbit, rect.X + 145f, cy - 107f, rect.Width - 290f, 214f);
             g.DrawEllipse(orbit, rect.X + 8f, cy - 68f, rect.Width - 16f, 136f);
         }
+        // 49根柱横跨舞台左右各留35；t 从0到1，基础圆头笔宽4.6见 EnsureBarPens；柱高 = 4.8 + 赋形后的波幅*能量。
+        // 三层不同频率/速度的正弦叠加 + 两端渐弱包络，决定波形的流动外观；它不使用音频采样，不应当成真实波形数据。
         const int bars = 49;
         EnsureBarPens(sc);
         float left = rect.X + 35f, right = rect.Right - 35f, span = right - left;
@@ -1219,6 +1403,8 @@ public sealed class MainWindow : Form
         }
         g.Restore(saved);
 
+        // 状态徽章贴舞台左上(20,16)，宽度按 _stageLabel 实测+38；白底透明、颜色取 _chipDot/_chipFg，与小胶囊共享状态主题。
+        // 右下角小标距舞台底34并右对齐，用对应舞台 Bar1 的220/255透明色。
         using var badgeText = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap };
         var measured = g.MeasureString(_stageLabel, _fBadge, 1000, badgeText);
         var badgeRect = new RectangleF(rect.X + 20f, rect.Y + 16f, (float)Math.Ceiling(measured.Width) + 38f, 28f);
@@ -1229,6 +1415,10 @@ public sealed class MainWindow : Form
         DrawTextAligned(g, _stageCaption, _fStageCaption, Color.FromArgb(220, sc.Bar1), new RectangleF(rect.X + 20f, rect.Bottom - 34f, rect.Width - 41f, 20f), StringAlignment.Far);
     }
 
+    /// <summary>
+    /// 缓存49支圆头 Pen（实际是逐柱画短线的笔宽4.6），只在状态配色变化时销毁重建，避免每55ms分配49个GDI对象。
+    /// 0→62%由 Bar1 渐混到 Bar2，62%→100%由 Bar2 混合到 Bar3；拥有权归窗口，Dispose 时必须全部释放。
+    /// </summary>
     private void EnsureBarPens(StageColors sc)
     {
         if (_barState.HasValue && _barState.Value.Equals(sc) && _barPens.Length == 49) return;
@@ -1243,6 +1433,12 @@ public sealed class MainWindow : Form
         _barState = sc;
     }
 
+    /// <summary>
+    /// 舞台下方两张信息卡和页脚。左卡为实时电平（宽=主区-右卡294-间距18，高139），右卡固定294×139：
+    /// 左卡显示 _levelText、dBFS 数值（-60以下/无信号为横线）与24段电量条；亮段按 _meterLevel 阈值点亮并渐变绿。
+    /// 右卡显示“最后去哪里”：圆角扬声器图标、输出/等待标题、三行以内说明。页脚固定距窗口底32，左为隐私锁/文字、右为口号。
+    /// 所有子块坐标在这里硬编码为逻辑像素；更换卡片尺寸时，左卡内文字/24段与右卡图标/文字都需重排。
+    /// </summary>
     private void PaintCards(Graphics g, float x, float y, float mainW, float h)
     {
         float rightW = 294f, gap = 18f, leftW = mainW - rightW - gap;
@@ -1303,6 +1499,9 @@ public sealed class MainWindow : Form
         DrawTextAligned(g, "licinm，为听清而来", _fTagline, Color.FromArgb(143, 161, 154), new RectangleF(x, footerY + 2f, mainW, 18f), StringAlignment.Far);
     }
 
+    /// <summary>
+    /// 输出卡里的扬声器小图标：在44×44逻辑方框中用填充多边形画喇叭本体，两条圆弧画声波；大小随同卡片固定，改尺寸需同步坐标。
+    /// </summary>
     private static void PaintSpeaker(Graphics g, RectangleF box, Color color)
     {
         using var brush = new SolidBrush(color);
@@ -1319,6 +1518,7 @@ public sealed class MainWindow : Form
         g.DrawArc(pen, box.X + 22f, box.Y + 11.5f, 19f, 21f, -52f, 104f);
     }
 
+    /// <summary>自绘文字的基本单行画法：逻辑坐标左上角、GenericTypographic 无多余行距；空串直接跳过，不负责换行或省略。</summary>
     private static void DrawText(Graphics g, string? text, Font font, Color color, float x, float y)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -1326,6 +1526,7 @@ public sealed class MainWindow : Form
         g.DrawString(text, font, b, x, y, StringFormat.GenericTypographic);
     }
 
+    /// <summary>在给定逻辑矩形内垂直居中、不换行的文字画法，用于右上状态胶囊和舞台徽章；align 只控水平方向。</summary>
     private static void DrawTextCentered(Graphics g, string text, Font font, Color color, RectangleF rect, StringAlignment align)
     {
         using var b = new SolidBrush(color);
@@ -1333,6 +1534,7 @@ public sealed class MainWindow : Form
         g.DrawString(text, font, b, rect, sf);
     }
 
+    /// <summary>在逻辑矩形内顶部对齐、不换行，仅按 align 左/中/右排列；用于舞台右下小标和主区右下口号。</summary>
     private static void DrawTextAligned(Graphics g, string text, Font font, Color color, RectangleF rect, StringAlignment align)
     {
         using var b = new SolidBrush(color);
@@ -1340,6 +1542,7 @@ public sealed class MainWindow : Form
         g.DrawString(text, font, b, rect, sf);
     }
 
+    /// <summary>逐字符绘制并额外加 spacing 逻辑像素字距，仅用于侧栏“LICINM”品牌副标；返回后不保留任何 GDI 资源。</summary>
     private static void DrawSpaced(Graphics g, string text, Font font, Color color, float x, float y, float spacing)
     {
         using var b = new SolidBrush(color);
@@ -1352,6 +1555,11 @@ public sealed class MainWindow : Form
         }
     }
 
+    /// <summary>
+    /// 窗口生命周期结束时的资源清单：停并释放动画计时器、释放复用波形笔、注销服务/更新器事件，再释放全部持有的字体
+    /// （包括 UpdateOutputCard 动态重建的 _fOutputTitle）。真实子控件由 WinForms Controls 正常释放；窗口不拥有 _service/_updater。
+    /// 后续重设计新增 Bitmap、Brush、Path 缓存时也应加到这里，避免改图标或换肤后泄漏 GDI 句柄。
+    /// </summary>
     protected override void Dispose(bool disposing)
     {
         if (disposing)

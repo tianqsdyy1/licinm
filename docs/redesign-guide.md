@@ -1,6 +1,18 @@
 # 界面与图标改造指引
 
-v1.3.2 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，没有 XAML，也没有网页视图。绝大多数外观由 GDI+ 在窗口、按钮和开关上直接绘制。下面按“想改什么”列出入口；方法名比行号稳定，建议用编辑器搜索。自适应缩放和侧栏收窄的实验在 `feat/responsive-ui` 分支，不属于下文描述的稳定版布局。
+v1.3.2 稳定版（`main`）的窗口是固定 1100×780 设计稿的 WinForms 工具面板，没有 XAML，也没有网页视图。绝大多数外观由 GDI+ 在窗口、按钮和开关上直接绘制。下面按“想改什么”列出入口；方法名比行号稳定，建议用编辑器搜索。界面入口、布局、配色、绘制、状态转换、托盘和生命周期代码均已补中文注释，先读源码分组说明，再按本指引定位。
+
+## 0. 先读源码里的中文注释
+
+| 想看什么 | 从这里开始 |
+| --- | --- |
+| 整个窗口的层次与改造顺序 | [MainWindow.cs](../MainWindow.cs) 类顶部 `/// <summary>` 的“三层”说明：`BuildControls`/`LayoutControls` 摆真实子控件，`Paint*` 画背景和装饰，`ApplyStatus`/`Update*` 把状态翻成文案和颜色。 |
+| 色板、字体、字段职责 | `MainWindow.cs` 文件顶部按“全局基础色板 / 非界面服务 / 真实 WinForms 子控件 / 自绘字体 / 状态快照 / 视觉动画 / 设计稿尺寸”分组，各字段行尾或上方有用途和归属说明。字体字段均由窗口持有并在 `Dispose` 回收，`_fOutputTitle` 因长设备名会自动重建。 |
+| 按钮位置、点击区与缩放 | `LayoutControls` 上方注释说明固定设计稿；`P(...)` 负责逻辑到物理换算；`OnPaint`、`OnAnimationTick` 说明自绘与局部刷新为何用同一套逻辑坐标。 |
+| 每个自绘控件怎么画 | [SoftButton.cs](../Controls/SoftButton.cs) 顶部说明圆角工具、按钮属性、`OnPaint` 和 `DrawIcon`（含 `refresh` 蒙版与其余矢量图标）；[SoftToggle.cs](../Controls/SoftToggle.cs) 顶部说明胶囊开关属性及 `OnPaint`；[DevicePicker.cs](../Controls/DevicePicker.cs) 顶部说明下拉框属性、文本/箭头、弹出菜单配色和 `Dispose`。 |
+| 颜色、文案和更新状态 | `MainWindow` 的 `StageColors`/`StageFor`、`ApplyStatus`、`SetChip`、`UpdateOutputCard`、`UpdateActions`、`ApplyUpdateStatus`、`UpdateUpdateButton` 的 XML 注释或上方行内注释说明了输入、输出与调用时机。 |
+| 界面如何启动、显示和退出 | [App.xaml.cs](../App.xaml.cs) 的 `Program` 和 `LicinmContext` 注释说明单实例、UI 同步上下文、`--background`、事件排队（`PostToUi`）、更新助手和退出顺序；[TrayIcon.cs](../Services/TrayIcon.cs) 说明托盘图标来源、五项菜单和悬停状态。 |
+| 外圆角为何不用画布遮罩 | [WindowCorners.cs](../Services/WindowCorners.cs) 的 `Apply` XML 注释说明 DWM 优先、GDI 区域回退和资源所有权。 |
 
 ## 1. 程序图标、托盘图标与窗口中的品牌标志是三个地方
 
@@ -8,7 +20,7 @@ v1.3.2 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，
 | --- | --- | --- |
 | EXE 文件图标、任务栏图标、托盘图标、窗口左上角图标 | [Assets/licinm.ico](../Assets/licinm.ico) 与 [licinm.csproj](../licinm.csproj) 的 `<ApplicationIcon>` | 当前都由这一个多尺寸 ICO 提供。`Services/TrayIcon.cs` 的 `NotifyIcon` 和 `MainWindow` 构造函数都使用 `Icon.ExtractAssociatedIcon(进程路径)`，所以换图标通常不需要改 C#。ICO 最好同时包含小尺寸（16、20、24、32 等）和大尺寸（48、256），否则缩到托盘会发糊。 |
 | 窗口内左上角的大号方形标志 | `MainWindow.PaintRail` 里的 `var brand = new RectangleF(...)` 一段 | 这里不是读取 ICO，而是自己画：先用暖桃到珊瑚色渐变画圆角方块，再画三条深青色圆头竖条。只换 ICO 不会改变这里；想完全换成自己的美术标志，可在这里用缓存的 `Bitmap` 配合 `DrawImage` 画，并在 `Dispose` 释放位图。 |
-| 动画、按钮里的播放、下载、刷新、退出等小图标 | `Controls/SoftButton.cs` 的 `DrawIcon` switch | 这些大多是矢量路径，不是字体图标。`"play"`、`"stop"`、`"return"`、`"refresh"`、`"sparkle"`、`"download"`、`"folder"`、`"exit"`、`"trash"`、`"minimize"` 等名字与 `BuildControls`、`UpdateUpdateButton`、`UpdateActions` 中的赋值对应。其中 `"refresh"` 由 `DrawRefreshMark` 绘制：`CreateRefreshMark` 把参考图 18×19 的灰阶覆盖度存为透明蒙版，`DrawRefreshMark` 只按按钮文字颜色着色并用高质量插值保持宽高比，保留左上折角的原始形状。不要用普通三角箭头加圆弧来近似它；要换造型应先换参考图和对应蒙版数据。新增一个名字时在 switch 增加分支即可；也可整体替换为自己的图标字体或位图。 |
+| 动画、按钮里的播放、下载、刷新、退出等小图标 | `Controls/SoftButton.cs` 的 `DrawIcon` switch | 这些大多是矢量路径，不是字体图标。`"play"`、`"stop"`、`"return"`、`"refresh"`、`"sparkle"`、`"download"`、`"folder"`、`"exit"`、`"trash"`、`"minimize"` 等名字与 `BuildControls`、`UpdateUpdateButton`、`UpdateActions` 中的赋值对应。其中 `"refresh"` 由 `DrawRefreshMark` 绘制：`CreateRefreshMark` 把参考图 18×17 的灰阶覆盖度存为透明蒙版，`DrawRefreshMark` 只按按钮文字颜色着色并用高质量插值保持宽高比，保留左上折角的原始形状。不要用普通三角箭头加圆弧来近似它；要换造型应先换参考图和对应蒙版数据。新增一个名字时在 switch 增加分支即可；也可整体替换为自己的图标字体或位图。 |
 
 `Assets/licinm-launcher.png` 与 `Assets/licinm-launcher.ico` 是早期设计素材，当前项目没有引用，改运行外观时不用动它们。换图标后 Windows 可能继续显示旧缓存；重新构建到新文件名，或让 Explorer 刷新图标缓存后再判断效果。
 
@@ -17,7 +29,7 @@ v1.3.2 稳定版（`main`）的窗口是固定尺寸的 WinForms 工具面板，
 - [MainWindow.cs](../MainWindow.cs) 文件顶部 `RailTop`、`RailSurface`、`Paper`、`Ink`、`MutedInk`、`PlayingInk`、`WarmInk`、`WarningInk`、`DarkAction`、`WarmAction`、`UpdatePanel` 是全局色板：深青侧栏、暖米白主区、正文颜色、操作色、更新卡底色。
 - `MainWindow.StageFor` 返回按 `LinkState` 区分的一组渐变色与波形色；`StageColors` 包含背景渐变起止色与三支波形色。这里能单独重做八种声音状态的气氛。
 - `MainWindow.PaintRail` 画侧栏渐变、右上暖色光晕、右下细圆环、品牌底色与文案；`PaintMain` 画顶部强调圆点、状态胶囊、标题、更新卡；`PaintStage` 画声波舞台；`PaintCards` 画电平与输出两张卡。它们内部还有少量 `Color.FromArgb`，换整套色板时要逐个看，不能只改文件顶部常量。
-- `Controls/SoftToggle.cs` 的 `TrackOn`、`TrackOff`、`Knob`、`HoverTint` 等是胶囊开关颜色。`MainWindow.ConfigureToggle` 把五个开关统一设为侧栏深色背景；不要再给其中某一个单独设置浅色底，否则会变成白色补丁块。
+- `Controls/SoftToggle.cs` 的 `SurfaceColor`、`HoverTint`、`PillOnColor`、`PillOffColor`、`TitleColor`、`HintColor` 是整行底色、悬停淡色、开启/关闭胶囊轨道色和两行文字颜色；禁用态的灰青字、胶囊和旋钮位置由 `OnPaint` 内的局部颜色及几何决定。`MainWindow.ConfigureToggle` 把五个开关统一设为侧栏深色背景；不要再给其中某一个单独设置浅色底，否则会变成白色补丁块。
 - `Controls/SoftButton.cs` 的 `FillColor`、`HoverFillColor`、`PressedFillColor`、`OutlineColor`、`TextColor`、`DisabledFillColor`、`DisabledTextColor`、`Radius` 是按钮肤色。`MainWindow.BuildControls` 和 `UpdateActions` 会按用途改这些属性；只改默认值不一定覆盖所有实际按钮。
 - `Controls/DevicePicker.cs` 自己画下拉框底色、箭头和菜单；托盘菜单 `Services/TrayIcon.cs` 则是原生 WinForms 菜单，默认跟随 Windows 主题，不参与上面的自绘色板。
 
