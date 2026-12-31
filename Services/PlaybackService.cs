@@ -41,7 +41,7 @@ public sealed class PlaybackService : IDisposable
 
     private LinkState _state = LinkState.Released;
     private string _headline = "把手机的声音，接到电脑";
-    private string _detail = "需要时点一下「接管手机音频」。licinm 不会在后台偷偷占用你的手机声音。";
+    private string _detail = "需要时点一下「接管手机音频」。Lisrain 不会在后台偷偷占用你的手机声音。";
     private float _peak;
     private float _smoothedPeak;
     private bool _transportOpen;
@@ -357,7 +357,7 @@ public sealed class PlaybackService : IDisposable
                 _peak = 0;
                 _smoothedPeak = 0;
                 _closedDetectedAt = null;
-                SetState(LinkState.WaitingForSound, "已接通，等待声音", "音频通道已经打开。在手机上播放声音，licinm 会把声音送到电脑。");
+                SetState(LinkState.WaitingForSound, "已接通，等待声音", "音频通道已经打开。在手机上播放声音，Lisrain 会把声音送到电脑。");
             }
             else
             {
@@ -414,7 +414,7 @@ public sealed class PlaybackService : IDisposable
 
         if (_consecutiveRecoveryFailures > MaxRecoveryAttempts)
         {
-            EnterCooldown("暂时没接通，先替你守着", "手机可能暂时不在身边。licinm 已停止连续重试，让手机声音留在手机上；当你回到电脑前使用鼠标或键盘时，会自动再试。");
+            EnterCooldown("暂时没接通，先替你守着", "手机可能暂时不在身边。Lisrain 已停止连续重试，让手机声音留在手机上；当你回到电脑前使用鼠标或键盘时，会自动再试。");
             return;
         }
 
@@ -443,12 +443,12 @@ public sealed class PlaybackService : IDisposable
 
         if (_shortSessionCloses >= 3)
         {
-            EnterCooldown("你似乎暂时离开了电脑", "连接连续几次刚接上就断开，licinm 先不追着手机抢声音。等你回来使用鼠标或键盘时，会自动再试着接上。");
+            EnterCooldown("你似乎暂时离开了电脑", "连接连续几次刚接上就断开，Lisrain 先不追着手机抢声音。等你回来使用鼠标或键盘时，会自动再试着接上。");
             return;
         }
         if (_consecutiveRecoveryFailures > MaxRecoveryAttempts)
         {
-            EnterCooldown("手机暂时不在身边，先替你守着", "几次尝试都没有接通，licinm 已停止连续重试，让手机声音留在手机上。你回到电脑前使用鼠标或键盘时，会自动再试。");
+            EnterCooldown("手机暂时不在身边，先替你守着", "几次尝试都没有接通，Lisrain 已停止连续重试，让手机声音留在手机上。你回到电脑前使用鼠标或键盘时，会自动再试。");
             return;
         }
 
@@ -457,7 +457,7 @@ public sealed class PlaybackService : IDisposable
         _retryTimer.Stop();
         _retryTimer.Interval = delay * 1000;
         _retryTimer.Start();
-        SetState(LinkState.Reconnecting, headline, $"连接断开了，约 {delay} 秒后会自动再试（{_consecutiveRecoveryFailures}/{MaxRecoveryAttempts}）。如果正在离开电脑，不用管：达到上限后 licinm 会主动停手。");
+        SetState(LinkState.Reconnecting, headline, $"连接断开了，约 {delay} 秒后会自动再试（{_consecutiveRecoveryFailures}/{MaxRecoveryAttempts}）。如果正在离开电脑，不用管：达到上限后 Lisrain 会主动停手。");
     }
 
     private void OnRetryTick(object? sender, EventArgs e)
@@ -651,7 +651,7 @@ public sealed class PlaybackService : IDisposable
 
         if (_loopbackMuted)
         {
-            SetState(LinkState.NeedsAttention, "电脑端这一路被静音了", "声音正在到达电脑，但这一路在音量合成器里被静音。取消静音即可恢复；licinm 不会改动你手动设置的静音。");
+            SetState(LinkState.NeedsAttention, "电脑端这一路被静音了", "声音正在到达电脑，但这一路在音量合成器里被静音。取消静音即可恢复；Lisrain 不会改动你手动设置的静音。");
             return;
         }
 
@@ -687,7 +687,7 @@ public sealed class PlaybackService : IDisposable
             if (_hadAudio)
                 SetState(LinkState.WaitingForSound, "已连接，等待声音", "音频通道仍然打开；手机暂停播放时，这里会保持安静。");
             else
-                SetState(LinkState.WaitingForSound, "已接通，等待声音", "音频通道已经打开。在手机上播放声音，licinm 会把声音送到电脑。");
+                SetState(LinkState.WaitingForSound, "已接通，等待声音", "音频通道已经打开。在手机上播放声音，Lisrain 会把声音送到电脑。");
         }
 
         // 手机改用自身扬声器时，接收通道仍可能保持打开，却完全没有输出。
@@ -726,7 +726,7 @@ public sealed class PlaybackService : IDisposable
         {
             _loopbackMuted = true;
             _outputName = observation.OutputName;
-            SetState(LinkState.NeedsAttention, "电脑端这一路被静音了", "声音正在到达电脑，但这一路被静音。请在 Windows 音量合成器里取消静音；licinm 不会改动你手动设置的静音。");
+            SetState(LinkState.NeedsAttention, "电脑端这一路被静音了", "声音正在到达电脑，但这一路被静音。请在 Windows 音量合成器里取消静音；Lisrain 不会改动你手动设置的静音。");
             return false;
         }
         if (!observation.LoopbackFound)
@@ -758,8 +758,8 @@ public sealed class PlaybackService : IDisposable
         SetState(LinkState.Repairing,
             automatic ? "正在检查音频通道…" : "正在修复无声…",
             automatic
-                ? "licinm 会短暂唤醒这一路接收通道，不改系统音量，也不切换播放设备。"
-                : "手机会短暂静音约 0.65 秒，licinm 随即恢复这一路输出，不改音量、不换设备。");
+                ? "Lisrain 会短暂唤醒这一路接收通道，不改系统音量，也不切换播放设备。"
+                : "手机会短暂静音约 0.65 秒，Lisrain 随即恢复这一路输出，不改音量、不换设备。");
 
         try
         {
@@ -819,7 +819,7 @@ public sealed class PlaybackService : IDisposable
         if (manualHandback)
             SetState(LinkState.Released, "把手机的声音，交还给你", "已亲手交还。本次运行不会再自动接管，即使离开后回来；需要时请再点「接管手机音频」。");
         else
-            SetState(LinkState.Released, "把手机的声音，交还给你", "licinm 已经断开电脑接收。需要时，再点一下「接管手机音频」。");
+            SetState(LinkState.Released, "把手机的声音，交还给你", "Lisrain 已经断开电脑接收。需要时，再点一下「接管手机音频」。");
     }
 
     private void ResetObservation()

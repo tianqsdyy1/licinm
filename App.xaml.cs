@@ -116,7 +116,7 @@ public sealed class LicinmContext : ApplicationContext
         catch (Exception ex)
         {
             Log.Write("Fatal startup error: " + ex);
-            MessageBox.Show("licinm 没有成功启动。\n\n" + ex.Message + "\n\n运行日志：" + Log.FilePath, "licinm", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Lisrain 没有成功启动。\n\n" + ex.Message + "\n\n运行日志：" + Log.FilePath, "Lisrain", MessageBoxButtons.OK, MessageBoxIcon.Error);
             BeginExit();
         }
     }
@@ -265,18 +265,18 @@ public sealed class LicinmContext : ApplicationContext
     {
         if (_exiting) return;
         var answer = MessageBox.Show(
-            "卸载 licinm 前请确认：\n\n" +
+            "卸载 Lisrain 前请确认：\n\n" +
             "• 程序会先交还正在接管的手机声音，然后彻底退出。\n" +
-            "• 会删除当前这个 licinm.exe，以及旁边的 licinm.exe.sha256、更新备份残留。\n" +
+            "• 会删除当前这个 Lisrain.exe，以及旁边的 Lisrain.exe.sha256、更新备份残留。\n" +
             "• 会移除「随电脑启动」登记。\n" +
             "• 会删除本机的设置、已记住的设备、诊断日志和更新缓存，删除后无法恢复。\n\n" +
             "如果只是想升级或暂时退出，请点「否」。",
-            "卸载 licinm — 无法撤销", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            "卸载 Lisrain — 无法撤销", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.Yes) return;
         if (!Uninstaller.TryLaunch(out string error))
         {
             Log.Write("Uninstall could not start: " + error);
-            MessageBox.Show("无法开始自动卸载：\n\n" + error, "licinm 卸载", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("无法开始自动卸载：\n\n" + error, "Lisrain 卸载", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
         Log.Write("Uninstall: cleanup helper launched; exiting the current process.");
@@ -336,7 +336,7 @@ public sealed class LicinmContext : ApplicationContext
         try
         {
             ShowMainWindow();
-            MessageBox.Show(_window!, "刚才遇到了一点意外，但 licinm 仍会尽量保持运行。\n\n已记录详细信息到运行日志。", "licinm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(_window!, "刚才遇到了一点意外，但 Lisrain 仍会尽量保持运行。\n\n已记录详细信息到运行日志。", "Lisrain", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch { }
     }

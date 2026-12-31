@@ -10,9 +10,9 @@ using LinkState = licinm.Models.LinkState;
 namespace licinm;
 
 /// <summary>
-/// licinm 的唯一主窗口，也是整个界面改造的中心文件。界面分成三层，改外观时要一起看：
+/// Lisrain 的唯一主窗口，也是整个界面改造的中心文件。界面分成三层，改外观时要一起看：
 /// 1) BuildControls/LayoutControls 创建并摆放真正可点击的 WinForms 子控件（按钮、开关、设备选择器）；
-/// 2) PaintRail/PaintMain/PaintStage/PaintCards/PaintUpdatePanel 直接绘制背景、标题、声波、卡片和装饰；
+/// 2) PaintRail/PaintMain/PaintConnectionCapsule/PaintCards/PaintUpdatePanel 直接绘制背景、标题、设备连线胶囊、卡片和装饰；
 /// 3) ApplyStatus/SetChip/UpdateOutputCard/UpdateActions/UpdateUpdateButton 把后台状态翻译成文案与配色。
 /// 子控件的外观在 Controls/SoftButton.cs、SoftToggle.cs、DevicePicker.cs；托盘在 Services/TrayIcon.cs；
 /// 圆角在 Services/WindowCorners.cs。窗口只消费 PlaybackService 与 UpdateService 的状态，不在这里直接操作蓝牙或网络。
@@ -51,8 +51,8 @@ public sealed class MainWindow : Form
     private readonly SoftButton _primaryButton = new();     // 主操作：接管手机音频 / 交还手机声音
     private readonly SoftButton _secondaryButton = new();   // 次操作：刷新设备 / 修复无声 / 重新连接 / 立即重试
     private readonly SoftButton _logsButton = new();        // 侧栏底部“运行日志”
-    private readonly SoftButton _exitButton = new();        // 侧栏底部“退出 licinm”
-    private readonly SoftButton _uninstallButton = new();   // 侧栏“卸载 licinm…”，只发 UninstallRequested
+    private readonly SoftButton _exitButton = new();        // 侧栏底部“退出 Lisrain”
+    private readonly SoftButton _uninstallButton = new();   // 侧栏“卸载 Lisrain…”，只发 UninstallRequested
     private readonly SoftButton _updateButton = new();      // 更新条右侧的检查/下载/重试按钮
     private readonly SoftButton _minimizeButton = new();    // 自绘标题区右侧的最小化按钮
     private readonly SoftButton _closeButton = new();       // 最右侧窗口按钮；默认隐藏到托盘，不是退出进程
@@ -68,17 +68,16 @@ public sealed class MainWindow : Form
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     // 下拉框当前展示的设备顺序，和 _service.Devices 对象列表解耦；按设备 ID 找回选中项，不保存额外音频对象。
     private readonly List<string> _rosterIds = new();
-    // 49 支圆头波形笔的缓存；同一状态色组复用，切换 LinkState 的颜色组时才重建并释放旧笔。
-    private Pen[] _barPens = Array.Empty<Pen>();
-    private StageColors? _barState;
+    // 3 支圆头波浪线画笔的缓存；同一状态配色复用，切换 LinkState 的色组时才重建并释放旧笔。
+    private Pen[] _wirePens = Array.Empty<Pen>();
+    private Color _wireColor;
     // 版本号从程序集元数据读取，显示在侧栏左下；不要在界面代码里手写发布版本。
-    private readonly string _version = "licinm  ·  v" + (typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
+    private readonly string _version = "Lisrain  ·  v" + (typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
 
     // ── 自绘文字使用的字体 ───────────────────────────────────────────────────────
     // 全部是窗口持有、在 Dispose 统一释放的 Font；单位 Pixel 表示逻辑像素而不是磅值，字体族为微软雅黑 UI。
     // OnPaint 已把 Graphics 按 DeviceDpi/96 整体缩放，所以这里继续写逻辑字号；换字体族时这一组要一起换。
-    private readonly Font _fBrand = new("Microsoft YaHei UI", 33f, FontStyle.Bold, GraphicsUnit.Pixel);          // 侧栏“licinm”字标
-    private readonly Font _fBrandSub = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold, GraphicsUnit.Pixel);      // 品牌下标“LICINM”
+    private readonly Font _fBrand = new("Microsoft YaHei UI", 33f, FontStyle.Bold, GraphicsUnit.Pixel);          // 侧栏“Lisrain”字标
     private readonly Font _fSlogan = new("Microsoft YaHei UI", 23f, FontStyle.Bold, GraphicsUnit.Pixel);         // 侧栏两行口号
     private readonly Font _fRailLabel = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);      // “接管哪一台”“偏好”
     private readonly Font _fRailHint = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);  // 侧栏说明小字
@@ -86,8 +85,6 @@ public sealed class MainWindow : Form
     private readonly Font _fDetail = new("Microsoft YaHei UI", 15f, FontStyle.Regular, GraphicsUnit.Pixel);      // 标题下状态说明
     private readonly Font _fEyebrow = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);        // “此刻的声音”
     private readonly Font _fChip = new("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);           // 右上状态胶囊文字
-    private readonly Font _fBadge = new("Microsoft YaHei UI", 12.5f, FontStyle.Bold, GraphicsUnit.Pixel);        // 舞台左上状态徽章
-    private readonly Font _fStageCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel); // 舞台右下小字
     private readonly Font _fCardCaption = new("Microsoft YaHei UI", 13f, FontStyle.Regular, GraphicsUnit.Pixel); // 卡片/更新条小标题
     private readonly Font _fLevel = new("Microsoft YaHei UI", 24f, FontStyle.Bold, GraphicsUnit.Pixel);          // 电平卡主状态字
     private readonly Font _fDb = new("Microsoft YaHei UI", 18f, FontStyle.Bold, GraphicsUnit.Pixel);             // 实时 dBFS 数值
@@ -95,7 +92,7 @@ public sealed class MainWindow : Form
     private readonly Font _fOutputCaption = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel); // 输出卡说明
     private readonly Font _fFooter = new("Microsoft YaHei UI", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);    // 底部隐私说明
     private readonly Font _fUpdateText = new("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel); // 更新状态消息
-    private readonly Font _fTagline = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);   // 版本号与右下标语
+    private readonly Font _fTagline = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);   // 左下版本号
 
     // ── 服务状态与短期交互标志 ───────────────────────────────────────────────────
     // _status 是最近一次从 PlaybackService 收到的状态快照；绘制只读由它衍生的界面文案，不直接访问硬件。
@@ -119,14 +116,12 @@ public sealed class MainWindow : Form
     private UpdateStatus _updateStatus;
 
     // ── 每次状态推送后生成的显示快照 ─────────────────────────────────────────────
-    // ApplyStatus / SetChip / UpdateOutputCard 先算好文案和颜色，PaintMain / PaintStage / PaintCards 只读取；
+    // ApplyStatus / SetChip / UpdateOutputCard 先算好文案和颜色，PaintMain / PaintConnectionCapsule / PaintCards 只读取；
     // 这样绘制热路径不用反复分支业务状态，也不分配新的颜色字符串。
     private Color _chipBg;
     private Color _chipFg;
     private Color _chipDot;
     private string _chipText = "";
-    private string _stageLabel = "";
-    private string _stageCaption = "";
     private string _levelText = "";
     private Color _levelColor;
     private string _outputTitle = "";
@@ -138,9 +133,11 @@ public sealed class MainWindow : Form
     private Font _fOutputTitle;
 
     // ── 纯视觉动画量（不参与真实音频测量）────────────────────────────────────────
-    // _flowPhase 是波形相位；_flowEnergy 随连接阶段缓动；显示电平来自 _status.Peak 平滑后的 _displayedPeak/_meterLevel。
+    // _flowPhase 是连线波动相位；_flowEnergy 随连接阶段缓动；_wireWave 控制连线从笔直张成多条波动的幅度。
+    // 显示电平来自 _status.Peak 平滑后的 _displayedPeak/_meterLevel，与连线的纯装饰动画分开。
     private float _flowPhase;
     private float _flowEnergy = 0.12f;
+    private float _wireWave;
     private float _displayedPeak;
     private float _meterLevel;
     private double _lastAnimSeconds;
@@ -166,7 +163,7 @@ public sealed class MainWindow : Form
         // ── 窗体本身的外框与绘制方式 ──────────────────────────────────────────────
         // 不交给系统画标题栏/边框，也不启用 WinForms 自动缩放：DPI 换算统一由下方 P(...) 与 OnPaint 的 ScaleTransform 完成。
         // 自绘需要整个客户区、双缓冲防闪烁，并在窗口大小变化时重绘；真正圆角由 OnHandleCreated/OnResize 调用 WindowCorners。
-        Text = "licinm";
+        Text = "Lisrain";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         MaximizeBox = false;
@@ -175,7 +172,7 @@ public sealed class MainWindow : Form
         BackColor = Paper;
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        // 窗口左上角小图标直接取编译进 EXE 的 ApplicationIcon（Assets/licinm.ico）；侧栏大品牌标志是 PaintRail 手绘，二者无关。
+        // 窗口/任务栏/Alt+Tab 小图标取编译进 EXE 的 ApplicationIcon（Assets/Lisrain.ico）；侧栏大标志是 PaintBrandMark 手绘，两者使用同一套造型。
         try
         {
             var path = Environment.ProcessPath;
@@ -183,7 +180,7 @@ public sealed class MainWindow : Form
         }
         catch { }
         // 先创建真实子控件和事件，再强制取得 Handle：即使 --background 从未显示窗口，托盘/消息循环所需句柄也已存在。
-        // 取得句柄时窗口还是默认尺寸，所以真正的首次居中延迟到 ShowMainWindow → CenterForFirstShow 再做。
+        // 取得句柄时窗口还是默认尺寸，所以真正的居中延迟到 ShowMainWindow → CenterOnScreen 每次打开时再做。
         BuildControls();
         _ = Handle;
         ClientSize = new Size(P(DesignWidth), P(DesignHeight));
@@ -266,10 +263,10 @@ public sealed class MainWindow : Form
 
         ConfigureRailButton(_logsButton, "OpenLogsButton", "运行日志", "folder", "打开运行日志", false);
         _logsButton.Click += OnOpenLogsClick;
-        ConfigureRailButton(_exitButton, "ExitButton", "退出 licinm", "exit", "退出 licinm", false);
+        ConfigureRailButton(_exitButton, "ExitButton", "退出 Lisrain", "exit", "退出 Lisrain", false);
         _exitButton.Click += (_, _) => ExitRequested?.Invoke();
         // 卸载入口放在主窗口侧栏；真正清理前由 LicinmContext.ConfirmUninstall 再向用户确认。
-        ConfigureRailButton(_uninstallButton, "UninstallButton", "卸载 licinm…", "trash", "卸载 licinm", false);
+        ConfigureRailButton(_uninstallButton, "UninstallButton", "卸载 Lisrain…", "trash", "卸载 Lisrain", false);
         _uninstallButton.TextColor = WarmAction;
         _uninstallButton.Click += (_, _) => UninstallRequested?.Invoke();
 
@@ -281,9 +278,9 @@ public sealed class MainWindow : Form
         _closeButton.Click += (_, _) => Close();
 
         ConfigureToggle(_autoRepairToggle, "AutoRepairToggle", "自动修复无声", "卡住时唤醒音频通道");
-        ConfigureToggle(_autoTakeToggle, "AutoTakeToggle", "接管上次的手机", "打开 licinm 时自动连接");
+        ConfigureToggle(_autoTakeToggle, "AutoTakeToggle", "接管上次的手机", "打开 Lisrain 时自动连接");
         ConfigureToggle(_startupToggle, "StartupToggle", "随电脑启动", "登录后安静驻留托盘");
-        ConfigureToggle(_periodicUpdateToggle, "PeriodicUpdateToggle", "定期检查更新", "每 24 小时看一次发布页");
+        ConfigureToggle(_periodicUpdateToggle, "PeriodicUpdateToggle", "定期检查更新", "每24小时检查一次");
         ConfigureToggle(_autoUpdateToggle, "AutoUpdateToggle", "自动更新", "发现新版后自动下载安装");
         _autoRepairToggle.CheckedChanged += OnPreferenceChanged;
         _autoTakeToggle.CheckedChanged += OnPreferenceChanged;
@@ -418,9 +415,9 @@ public sealed class MainWindow : Form
         _exitButton.Bounds = new Rectangle(P(151), railButtonY, P(125), P(38));
         _uninstallButton.Bounds = new Rectangle(P(24), P(RailUninstallTop), P(252), P(34));
 
-        // 自绘右上窗口键：两个38×34，y=20，距右边40；绘制状态胶囊时用相同起点 winStart -14 作为避让基准。
-        int winY = P(20), bw = P(38), bh = P(34);
-        int winStart = w - P(40) - bw * 2;
+        // 自绘右上窗口键：两个38×34，顶边和右边各留8，紧贴窗口右上角；绘制状态胶囊时用相同起点向左避让14。
+        int winY = P(WindowButtonTop), bw = P(WindowButtonWidth), bh = P(WindowButtonHeight);
+        int winStart = w - P(WindowButtonRight) - bw * 2;
         _minimizeButton.Bounds = new Rectangle(winStart, winY, bw, bh);
         _closeButton.Bounds = new Rectangle(winStart + bw, winY, bw, bh);
 
@@ -444,6 +441,10 @@ public sealed class MainWindow : Form
     private const float RailToggleHeight = 44f;
     private const float RailToggleStride = 48f;
     private const float RailUninstallTop = 638f;
+    private const float WindowButtonWidth = 38f;
+    private const float WindowButtonHeight = 34f;
+    private const float WindowButtonTop = 8f;
+    private const float WindowButtonRight = 8f;
     private const float UpdatePanelHeight = 72f;
 
     /// <summary>
@@ -515,15 +516,11 @@ public sealed class MainWindow : Form
         _ = EnsureInitializedAsync();
     }
 
-    private bool _positionedForFirstShow;
-
     /// <summary>
-    /// 第一次显示前按已经定稿的窗口物理尺寸居中；之后托盘唤回或最小化恢复保留用户拖动后的位置。
+    /// 按已定稿的窗口物理尺寸，把窗口放到当前显示器工作区正中央；每次从托盘或单实例信号打开都重新计算。
     /// </summary>
-    private void CenterForFirstShow()
+    private void CenterOnScreen()
     {
-        if (_positionedForFirstShow) return;
-        _positionedForFirstShow = true;
         Rectangle area = Screen.FromHandle(Handle).WorkingArea;
         int x = area.Left + Math.Max(0, (area.Width - Width) / 2);
         int y = area.Top + Math.Max(0, (area.Height - Height) / 2);
@@ -532,12 +529,12 @@ public sealed class MainWindow : Form
 
     /// <summary>
     /// 所有“打开窗口”的入口（普通启动、托盘双击/菜单、再次运行程序触发的单实例信号）最终都走这里。
-    /// 首次显示先居中；隐藏的先 Show，最小化的恢复为 Normal，再激活置前并重新打开可见时的动画计时。
+    /// 每次打开先按当前显示器居中，不沿用上次拖动的位置；隐藏的先 Show，最小化的恢复为 Normal，再激活置前并重新打开可见时的动画计时。
     /// </summary>
     public void ShowMainWindow()
     {
         if (_allowClose) return;
-        CenterForFirstShow();
+        CenterOnScreen();
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
@@ -693,7 +690,7 @@ public sealed class MainWindow : Form
                     _settings.StartWithWindows = StartupRegistration.IsEnabled();
                     _startupToggle.Checked = _settings.StartWithWindows;
                     _settingsReady = true;
-                    MessageBox.Show(this, "Windows 没有接受开机启动设置。\n\n" + startupError, "licinm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, "Windows 没有接受开机启动设置。\n\n" + startupError, "Lisrain", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else _settings.StartWithWindows = wanted;
             }
@@ -803,7 +800,7 @@ public sealed class MainWindow : Form
         catch (Exception ex)
         {
             Log.Write("Could not open log folder: " + ex.Message);
-            MessageBox.Show(this, "没有成功打开日志文件夹。\n" + Log.FilePath, "licinm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "没有成功打开日志文件夹。\n" + Log.FilePath, "Lisrain", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -825,7 +822,7 @@ public sealed class MainWindow : Form
             if (!_restrictedNoticeShown)
             {
                 _restrictedNoticeShown = true;
-                MessageBox.Show(this, "licinm 正在受限权限下运行，Windows 不允许它添加托盘图标。\n\n这次关闭只会把窗口最小化到任务栏。请退出后，把新版发布包完整解压到一个普通文件夹，再运行 licinm.exe。", "licinm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Lisrain 正在受限权限下运行，Windows 不允许它添加托盘图标。\n\n这次关闭只会把窗口最小化到任务栏。请退出后，把新版发布包完整解压到一个普通文件夹，再运行 Lisrain.exe。", "Lisrain", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             WindowState = FormWindowState.Minimized;
             return;
@@ -924,29 +921,17 @@ public sealed class MainWindow : Form
     }
 
     /// <summary>
-    /// 播放状态到界面显示的核心翻译层：同一个 LinkState 会更新右上胶囊、舞台标语、电平卡主文案、输出卡文案与图标色、
-    /// 主/次按钮和更新键，然后触发布局与整窗重绘。这里不改播放服务状态，只是把 _status 的快照拆给各绘制函数。
-    /// 若重设计要增减状态文案，优先改本方法、SetChip、UpdateOutputCard、UpdateActions 和 StageFor；StageColors 同步调色。
+    /// 播放状态到界面显示的核心翻译层：同一个 LinkState 会更新右上状态胶囊、设备连线胶囊的状态色、电平卡主文案、
+    /// 输出卡文案与图标色、主/次按钮和更新键，然后触发布局与整窗重绘。这里不改播放服务状态，只是把 _status 的快照拆给各绘制函数。
+    /// 若重设计要增减状态文案，优先改本方法、SetChip、UpdateOutputCard、UpdateActions 和 CapsuleFor；CapsulePalette 同步调色。
     /// </summary>
     private void ApplyStatus(LinkStatus s)
     {
         _status = s;
         _detailOverride = null;
         SetChip(s);
-        _stageLabel = s.State switch
-        {
-            LinkState.Released => "预备 · 声音的渡口",
-            LinkState.Connecting => "搭桥中 · 正在接通",
-            LinkState.WaitingForSound => "静候 · 等一段声音",
-            LinkState.Playing => "流动中 · 声音正在抵达",
-            LinkState.Repairing => "轻推一下 · 正在唤醒",
-            LinkState.Reconnecting => "等一等 · 正在找回手机",
-            LinkState.NeedsAttention when s.LoopbackMuted => "留意 · 电脑端这一路被静音",
-            LinkState.NeedsAttention => "留意 · 还没听见声音",
-            LinkState.Cooldown => "静候 · 等你回到电脑前",
-            _ => "歇一会儿 · 已交还手机"
-        };
-        _stageCaption = s.State == LinkState.Playing ? "licinm · 实时声流" : "licinm · 声音的渡口";
+        // 断开、重连和冷却阶段立即收直；真正连通及等待声音/修复阶段由动画计时器把多条波浪柔和展开。
+        if (!IsConnectionEstablished(s.State)) _wireWave = 0f;
         switch (s.State)
         {
             case LinkState.Released: _levelText = "还没有开始接管"; _levelColor = Ink; break;
@@ -975,7 +960,7 @@ public sealed class MainWindow : Form
 
     /// <summary>
     /// 每个连接阶段在右上角状态胶囊中使用的四元组：底色、文字色、指示点色、文案。
-    /// 舞台左上徽章也复用这里的文字色和点色；改 LinkState 时记得让这个 switch 覆盖新状态。
+    /// 主区设备连线胶囊有自己的柔和渐变；三股波浪统一复用这里的圆点色 _chipDot，使状态胶囊与连线同色。改 LinkState 时两处 switch 都要覆盖新状态。
     /// </summary>
     private void SetChip(LinkStatus s)
     {
@@ -1004,7 +989,7 @@ public sealed class MainWindow : Form
         switch (s.State)
         {
             case LinkState.Released when _service.ManualHandbackLocked:
-                _outputTitle = "已暂停自动接管"; _outputCaption = "再次点「接管手机音频」\n或重启 licinm 后恢复。"; neutral = true; break;
+                _outputTitle = "已暂停自动接管"; _outputCaption = "再次点「接管手机音频」\n或重启 Lisrain 后恢复。"; neutral = true; break;
             case LinkState.Released:
                 _outputTitle = "等待接通"; _outputCaption = "接通后，声音会跟随\n电脑当前的默认扬声器。"; break;
             case LinkState.Connecting:
@@ -1017,7 +1002,7 @@ public sealed class MainWindow : Form
                 _outputCaption = "只轻推这一路音频，\n不改系统音量，也不换设备。"; break;
             case LinkState.NeedsAttention when s.LoopbackMuted:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "电脑当前的输出设备" : s.OutputName!;
-                _outputCaption = "这一路被系统静音了。\n取消静音即可恢复；\nlicinm 不会替你取消。"; warning = true; break;
+                _outputCaption = "这一路被系统静音了。\n取消静音即可恢复；\nLisrain 不会替你取消。"; warning = true; break;
             case LinkState.NeedsAttention:
                 _outputTitle = string.IsNullOrWhiteSpace(s.OutputName) ? "电脑当前的输出设备" : s.OutputName!;
                 _outputCaption = "实际输出是静音。\n请确认手机正在播放，\n并将声音切回蓝牙。"; warning = true; break;
@@ -1027,7 +1012,7 @@ public sealed class MainWindow : Form
             case LinkState.Reconnecting:
                 _outputTitle = "等待手机回来"; _outputCaption = "连接恢复后，会继续送往\n电脑当前的输出设备。"; neutral = true; break;
             case LinkState.Cooldown:
-                _outputTitle = "暂时没有接通"; _outputCaption = "手机先留在身边。\n你回来使用电脑时，\nlicinm 会自动再试着接上。"; neutral = true; break;
+                _outputTitle = "暂时没有接通"; _outputCaption = "手机先留在身边。\n你回来使用电脑时，\nLisrain 会自动再试着接上。"; neutral = true; break;
             default:
                 _outputTitle = "已交还手机"; _outputCaption = "手机声音留在手机上，\n直到你再次接管。"; neutral = true; break;
         }
@@ -1105,31 +1090,36 @@ public sealed class MainWindow : Form
     }
 
     /// <summary>
-    /// 55ms 界面动画：只推进舞台流光相位、能量和显示电平，不修改真实的音频电平/连接状态。
-    /// 按阶段设目标能量与相位速度，再用指数趋近把每帧步长 dt 夹到0.12秒以防卡顿后突跳。
-    /// 更新 dBFS 与电平条使用带阻尼的 _displayedPeak/_meterLevel，真实来源是 LinkState.Playing 时的 _status.Peak。
-    /// 最后仅 Invalidate 舞台物理矩形，不整窗重绘；改舞台位置或大小必须同时改这里的 x/y/w/h。
+    /// <summary>
+    /// 55ms 界面动画：推进连线波浪的相位、能量、展开程度和显示电平，不修改真实音频状态。
+    /// 只有真正接通的四阶段会把 _wireWave 平滑张开到1；其余阶段保持或收回到0（一条笔直水平线）。
+    /// 步长 dt 夹到0.12秒以防卡顿后突跳；dBFS 仍来自 _status.Peak 经阻尼后的 _displayedPeak/_meterLevel。
+    /// 最后只 Invalidate 胶囊所在物理矩形，不整窗重绘；改胶囊位置或高度时同步 OnPaint 的局部刷新矩形。
     /// </summary>
+    private static bool IsConnectionEstablished(LinkState state) =>
+        state is LinkState.WaitingForSound or LinkState.Playing or LinkState.Repairing or LinkState.NeedsAttention;
+
     private void OnAnimationTick(object? sender, EventArgs e)
     {
         double now = _clock.Elapsed.TotalSeconds;
         float dt = (float)Math.Clamp(now - _lastAnimSeconds, 0.0, 0.12);
         _lastAnimSeconds = now;
+        bool connected = IsConnectionEstablished(_status.State);
         float targetEnergy;
         float speed;
         switch (_status.State)
         {
-            case LinkState.Playing: targetEnergy = 1.0f; speed = 3.6f; break;
-            case LinkState.Repairing: targetEnergy = 0.60f; speed = 6.2f; break;
-            case LinkState.Connecting: targetEnergy = 0.38f; speed = 5.4f; break;
-            case LinkState.Reconnecting: targetEnergy = 0.34f; speed = 4.4f; break;
-            case LinkState.NeedsAttention: targetEnergy = _status.LoopbackMuted ? 0.19f : 0.26f; speed = 1.7f; break;
-            case LinkState.WaitingForSound: targetEnergy = 0.21f; speed = 1.35f; break;
-            case LinkState.Cooldown: targetEnergy = 0.15f; speed = 0.85f; break;
-            default: targetEnergy = 0.12f; speed = 0.75f; break;
+            case LinkState.Playing: targetEnergy = 1.0f; speed = 3.8f; break;
+            case LinkState.Repairing: targetEnergy = .62f; speed = 5.4f; break;
+            case LinkState.WaitingForSound: targetEnergy = .42f; speed = 1.8f; break;
+            case LinkState.NeedsAttention: targetEnergy = _status.LoopbackMuted ? .28f : .36f; speed = _status.LoopbackMuted ? 1.15f : 1.6f; break;
+            default: targetEnergy = .12f; speed = .30f; break;
         }
         _flowPhase += dt * speed;
         _flowEnergy += (targetEnergy - _flowEnergy) * Math.Min(1f, dt * 5.5f);
+        float targetWave = connected ? 1f : 0f;
+        _wireWave += (targetWave - _wireWave) * Math.Min(1f, dt * (connected ? 4.5f : 6.5f));
+        if (Math.Abs(targetWave - _wireWave) < .002f) _wireWave = targetWave;
         float targetPeak = _status.State == LinkState.Playing && _status.Peak > 0 ? _status.Peak : 0f;
         _displayedPeak += (targetPeak - _displayedPeak) * Math.Min(1f, dt * 14f);
         if (_displayedPeak < 0.000001f) _displayedPeak = 0f;
@@ -1198,8 +1188,8 @@ public sealed class MainWindow : Form
     /// <summary>
     /// 整窗自绘入口，也是改界面时的总目录：
     /// 先清 Paper 并设抗锯齿/高质量像素/文字抗锯齿，再统一 ScaleTransform(DeviceDpi/96)，之后全部用逻辑坐标。
-    /// 为了每55ms只重画波形舞台，动画 Tick 会 Invalidate 舞台的小矩形：当本次裁剪区域完全在舞台物理矩形内时，
-    /// 只重画舞台底和波形后返回；这个快捷路径假设舞台没有跨出主区且周边覆盖 Paper。移动/放大舞台必须同步 OnPaint 和 OnAnimationTick。
+    /// 为了每55ms只重画连线胶囊，动画 Tick 会 Invalidate 胶囊的小矩形：当本次裁剪区域完全在胶囊物理矩形内时，
+    /// 只重画胶囊底和设备波浪线后返回；这个快捷路径假设胶囊没有跨出主区且周边覆盖 Paper。移动/放大胶囊必须同步 OnPaint 和 OnAnimationTick。
     /// 普通重绘依次走 PaintRail（侧栏与品牌）和 PaintMain（标题/状态/舞台/卡片/更新条）；顶部窗口按钮等真实子控件由 WinForms 在之后画。
     /// </summary>
     protected override void OnPaint(PaintEventArgs e)
@@ -1220,7 +1210,7 @@ public sealed class MainWindow : Form
             int ln = CountDetailLines(g);
             var sr = new RectangleF(338f, StageTop(g), pw - 338f - 38f, StageHeightFor(ln));
             using (var paper = new SolidBrush(Paper)) g.FillRectangle(paper, sr.X - 2f, sr.Y - 2f, sr.Width + 4f, sr.Height + 4f);
-            PaintStage(g, sr, ln, StageHeightFor(ln));
+            PaintConnectionCapsule(g, sr);
             return;
         }
         // 完整绘制分支：只用逻辑像素；g 已经在物理输出上缩放，所以画布坐标是1100×780。
@@ -1232,8 +1222,56 @@ public sealed class MainWindow : Form
     }
 
     /// <summary>
+    /// 左上角 Lisrain 标志：保留当前蓝青雨境渐变底与浅色前景，恢复 main 的三根竖向圆头声音条造型。
+    /// 三根竖条仍按主版比例：高度为方块边长的 32%/58%/43%，中心在 31%/50%/69%，线宽为边长的 10.5%。
+    /// 不画雨线、云雾、山形、光斑或波浪；全部用 GDI+ 矢量临时绘制，不读取 ICO，也不响应鼠标。
+    /// </summary>
+    private static void PaintBrandMark(Graphics g, RectangleF brand)
+    {
+        float x = brand.X, y = brand.Y, side = brand.Width;
+        using var shape = UiPaint.Round(brand, side * .297f);
+        var saved = g.Save();
+        try
+        {
+            g.SetClip(shape, CombineMode.Intersect);
+
+            // 唯一的背景层：墨蓝雨云 → 潮湿石板蓝 → 浅青灰水汽。三处颜色停靠点都落在同一条斜向渐变上，不形成任何具体物体。
+            using (var sky = new LinearGradientBrush(new RectangleF(x - 2f, y - 2f, side + 4f, side + 4f), Color.FromArgb(20, 41, 59), Color.FromArgb(65, 112, 124), 68f))
+            {
+                sky.InterpolationColors = new ColorBlend
+                {
+                    Colors = new[] { Color.FromArgb(20, 41, 59), Color.FromArgb(34, 67, 84), Color.FromArgb(65, 112, 124) },
+                    Positions = new[] { 0f, .52f, 1f }
+                };
+                g.FillPath(sky, shape);
+            }
+
+            // 声音条：主版三根高低错落的圆头竖条，颜色改用当前的浅雾白，与蓝青底形成清晰对比。
+            using var bar = new SolidBrush(Color.FromArgb(240, 226, 243, 237));
+            float[] heights = { .32f, .58f, .43f };
+            float[] centers = { .31f, .50f, .69f };
+            for (int i = 0; i < 3; i++)
+            {
+                float bh = side * heights[i], bw = side * .105f;
+                float bx = x + side * centers[i] - bw / 2f;
+                float by = y + side * .5f - bh / 2f;
+                using var p = UiPaint.Round(new RectangleF(bx, by, bw, bh), bw / 2f);
+                g.FillPath(bar, p);
+            }
+        }
+        finally
+        {
+            g.Restore(saved);
+        }
+
+        using var rim = new Pen(Color.FromArgb(72, 202, 231, 226), 1f);
+        using var rimPath = UiPaint.Round(new RectangleF(x + .5f, y + .5f, side - 1f, side - 1f), side * .297f - .5f);
+        g.DrawPath(rim, rimPath);
+    }
+
+    /// <summary>
     /// 左侧深青栏：纵向渐变底、右上柔光圆、右下三个装饰圆环、左上品牌、三行口号、设备区标题/说明、偏好标题、底部分隔线和版本。
-    /// 这里的品牌标志是 GDI+ 临时绘制的圆角渐变方块+三根圆头竖条，只负责外观、不读取 Assets/licinm.ico，也不是可点击按钮。
+    /// 这里的品牌标志由 PaintBrandMark 画成蓝青渐变方块与三根浅色圆头竖条，只负责外观、不读取 Assets/Lisrain.ico，也不是可点击按钮。
     /// 设备下拉、刷新、五个开关、日志/退出/卸载是真实子控件，会覆盖在本函数预先画好的同色区域上；改栏宽/坐标时 LayoutControls 要一起改。
     /// </summary>
     private void PaintRail(Graphics g, float w, float h, float railW)
@@ -1248,29 +1286,16 @@ public sealed class MainWindow : Form
             g.DrawEllipse(ring, railW - 207f, h - 219f, 364f, 364f);
         }
 
-        // 自绘品牌：圆角方块 (28,29) 64×64，暖桃到珊瑚45°渐变；三条深青竖条居中、高分别为方块的32%/58%/43%，中心在31%/50%/69%。
-        // 这是窗口内美术标志。要换成图片/图标字体，只需替换这段并在窗口 Dispose 释放缓存 Bitmap，与 EXE/托盘图标互不影响。
+        // 自绘品牌：雨夜蓝青渐变圆角方块内，以细雨和雾光铺出雨境，再叠三股与连线同形的静态波浪。
+        // 这是窗口内美术标志。要换成图片，只需替换这里并在窗口 Dispose 释放缓存 Bitmap，与 EXE/托盘图标互不影响。
         var brand = new RectangleF(28f, 29f, 64f, 64f);
-        using (var bp = UiPaint.Round(brand, 19f))
-        using (var bb = new LinearGradientBrush(new RectangleF(26f, 27f, 68f, 68f), Color.FromArgb(255, 207, 137), Color.FromArgb(244, 128, 101), 48f)) g.FillPath(bb, bp);
-        using (var bar = new SolidBrush(Color.FromArgb(19, 60, 62)))
-        {
-            float[] heights = { .32f, .58f, .43f };
-            float[] centers = { .31f, .50f, .69f };
-            for (int i = 0; i < 3; i++)
-            {
-                float bh = 64f * heights[i], bw = 64f * .105f, bx = 28f + 64f * centers[i] - bw / 2f, by = 29f + 32f - bh / 2f;
-                using var p = UiPaint.Round(new RectangleF(bx, by, bw, bh), bw / 2f);
-                g.FillPath(bar, p);
-            }
-        }
-        // 文字标志与副标：主字标 x=118,y=33；全大写副标逐字加1.8px字距，起点(121,79)。
-        DrawText(g, "licinm", _fBrand, Color.FromArgb(246, 250, 243), 118f, 33f);
-        DrawSpaced(g, "LICINM", _fBrandSub, Color.FromArgb(166, 198, 190), 121f, 79f, 1.8f);
+        PaintBrandMark(g, brand);
+        // 文字标志：主字标 x=118,y=33；下方不再绘制旧的英文副标。
+        DrawText(g, "Lisrain", _fBrand, Color.FromArgb(246, 250, 243), 118f, 33f);
         DrawText(g, "把手机的声音，", _fSlogan, Color.FromArgb(246, 249, 242), 29f, 110f);
         DrawText(g, "稳稳接到电脑上。", _fSlogan, Color.FromArgb(246, 249, 242), 29f, 146f);
         DrawText(g, "接管哪一台", _fRailLabel, Color.FromArgb(184, 211, 202), 28f, 195f);
-        DrawText(g, "在手机上播放音乐或视频，licinm 会让电脑", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 285f);
+        DrawText(g, "在手机上播放音乐或视频，Lisrain 会让电脑", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 285f);
         DrawText(g, "成为它的扬声器。不需要时，随时交还。", _fRailHint, Color.FromArgb(174, 202, 194), 28f, 306f);
         int toggleTop = (int)RailToggleTop;
         DrawText(g, "偏好", _fRailLabel, Color.FromArgb(184, 211, 202), 28f, toggleTop - 30f);
@@ -1286,10 +1311,10 @@ public sealed class MainWindow : Form
     /// </summary>
     private void PaintMain(Graphics g, float w, float h, float railW)
     {
-        // 主列 x=338，宽=724；winStart=984 是两个真实窗口键起点，胶囊放它左侧14px，因此不会压住最小化/关闭。
+        // 主列 x=338，宽=724；winStart 是两个真实窗口键的起点，胶囊放它左侧14px，因此不会压住最小化/关闭。
         float x = railW + 38f;
         float mainW = w - railW - 76f;
-        float winStart = w - 40f - 38f * 2f;
+        float winStart = w - WindowButtonRight - WindowButtonWidth * 2f;
 
         using (var dot = new SolidBrush(Color.FromArgb(242, 151, 95))) g.FillEllipse(dot, x + 1f, 36.5f, 6f, 6f);
         DrawText(g, "此刻的声音", _fEyebrow, Color.FromArgb(65, 104, 100), x + 13f, 30f);
@@ -1314,7 +1339,7 @@ public sealed class MainWindow : Form
         int stageY = StageTop(g);
         int stageH = StageHeightFor(lines);
         var stage = new RectangleF(x, stageY, mainW, stageH);
-        PaintStage(g, stage, lines, stageH);
+        PaintConnectionCapsule(g, stage);
 
         int cardsY = stageY + stageH + 86;
         PaintCards(g, x, cardsY, mainW, h);
@@ -1343,100 +1368,131 @@ public sealed class MainWindow : Form
         g.DrawString(_updateStatus.Message, _fUpdateText, text, new RectangleF(rect.X + 22f, rect.Y + 32f, rect.Width - 180f, 36f), format);
     }
 
-    /// <summary>音频舞台的5色主题：Bg1/Bg2为圆角底渐变起止，Bar1→Bar2→Bar3为49根波形柱从左到右的颜色过渡。</summary>
-    private readonly record struct StageColors(Color Bg1, Color Bg2, Color Bar1, Color Bar2, Color Bar3);
+    /// <summary>Lisrain 连线胶囊的背景配色：左右渐变、边线与柔光；连线本身复用右上状态胶囊的前景色。</summary>
+    private readonly record struct CapsulePalette(Color Bg1, Color Bg2, Color Edge, Color Glow);
 
     /// <summary>
-    /// LinkState 到舞台五色的唯一映射；改变某个状态的气氛只改对应一行，波形与文字会读同一组色。
-    /// Cooldown 和未知状态走默认静默配色；新增状态时补一行，否则会落入默认而不是编译报错。
+    /// LinkState 到设备连线胶囊背景的唯一映射；静默与等待偏青绿，正在播放偏薄荷和暖杏，
+    /// 修复偏暖金，需要留意时转柔珊瑚。波浪线色统一取 SetChip 写入的 _chipDot，不再单独配多色。
     /// </summary>
-    private static StageColors StageFor(LinkState state) => state switch
+    private static CapsulePalette CapsuleFor(LinkState state) => state switch
     {
-        LinkState.Released => new(Color.FromArgb(0xDE, 0xEE, 0xE7), Color.FromArgb(0xF7, 0xE7, 0xD4), Color.FromArgb(0x2D, 0x7C, 0x78), Color.FromArgb(0x40, 0xA8, 0x98), Color.FromArgb(0xEC, 0xA1, 0x6B)),
-        LinkState.Connecting => new(Color.FromArgb(0xD4, 0xEE, 0xE5), Color.FromArgb(0xFB, 0xE5, 0xCB), Color.FromArgb(0x16, 0x7F, 0x78), Color.FromArgb(0x27, 0xAF, 0x9D), Color.FromArgb(0xF2, 0xAB, 0x6C)),
-        LinkState.WaitingForSound => new(Color.FromArgb(0xD4, 0xEB, 0xE5), Color.FromArgb(0xF7, 0xE9, 0xD5), Color.FromArgb(0x18, 0x83, 0x7D), Color.FromArgb(0x3D, 0xB6, 0xA4), Color.FromArgb(0xF2, 0xAA, 0x70)),
-        LinkState.Playing => new(Color.FromArgb(0xC8, 0xED, 0xE0), Color.FromArgb(0xFF, 0xDF, 0xBB), Color.FromArgb(0x08, 0x62, 0x64), Color.FromArgb(0x12, 0x9A, 0x8C), Color.FromArgb(0xEC, 0x8C, 0x50)),
-        LinkState.Repairing => new(Color.FromArgb(0xFB, 0xE8, 0xCF), Color.FromArgb(0xFA, 0xDD, 0xCE), Color.FromArgb(0x8C, 0x63, 0x35), Color.FromArgb(0xDC, 0x97, 0x50), Color.FromArgb(0xF0, 0x81, 0x6C)),
-        LinkState.Reconnecting => new(Color.FromArgb(0xE0, 0xEB, 0xE5), Color.FromArgb(0xF5, 0xE5, 0xD3), Color.FromArgb(0x4F, 0x80, 0x7D), Color.FromArgb(0x82, 0xAF, 0xA6), Color.FromArgb(0xDF, 0xAD, 0x82)),
-        LinkState.NeedsAttention => new(Color.FromArgb(0xFC, 0xE4, 0xD4), Color.FromArgb(0xF8, 0xD9, 0xD1), Color.FromArgb(0x99, 0x54, 0x38), Color.FromArgb(0xD4, 0x7A, 0x57), Color.FromArgb(0xB4, 0x5A, 0x70)),
-        _ => new(Color.FromArgb(0xE3, 0xE9, 0xE7), Color.FromArgb(0xEF, 0xE8, 0xDB), Color.FromArgb(0x52, 0x7B, 0x76), Color.FromArgb(0x79, 0xA6, 0x9C), Color.FromArgb(0xCF, 0x9F, 0x7C))
+        LinkState.Playing => new(Color.FromArgb(210, 242, 232), Color.FromArgb(255, 234, 211), Color.FromArgb(135, 191, 176), Color.FromArgb(98, 211, 190)),
+        LinkState.Repairing => new(Color.FromArgb(251, 236, 208), Color.FromArgb(251, 225, 209), Color.FromArgb(226, 190, 147), Color.FromArgb(241, 187, 120)),
+        LinkState.NeedsAttention => new(Color.FromArgb(253, 232, 216), Color.FromArgb(248, 219, 217), Color.FromArgb(229, 180, 157), Color.FromArgb(244, 156, 132)),
+        LinkState.WaitingForSound => new(Color.FromArgb(214, 239, 232), Color.FromArgb(250, 237, 216), Color.FromArgb(150, 198, 185), Color.FromArgb(119, 207, 187)),
+        _ => new(Color.FromArgb(229, 241, 235), Color.FromArgb(249, 237, 223), Color.FromArgb(187, 209, 198), Color.FromArgb(155, 204, 192))
     };
 
     /// <summary>
-    /// 声波舞台：圆角24渐变底 + 被圆角路径裁剪的三条半透明白环 + 49根圆头渐变竖条 + 左上状态徽章 + 右下小标。
-    /// 柱高由 _flowEnergy 与多频正弦相位合成，纯装饰动画；真正“有声音”的判断在服务层，来自默认输出端点的实时峰值。
-    /// stageH=200时最大柱摆幅104，正文三行压到176时88；改舞台高度或边距时，徽章/副标与 OnAnimationTick 的局部刷新矩形要一起核对。
+    /// 设备连线胶囊：大圆角渐变底上，左侧是以细线勾画的手机，右侧是笔记本电脑。
+    /// 未接通时两者之间只画一条水平直线；进入 WaitingForSound/Playing/Repairing/NeedsAttention 后，
+    /// _wireWave 从0平滑张开三股小振幅波浪，围着始终可见的直线由左向右传递并汇聚到两端。波浪起伏只取 _flowPhase 和 _flowEnergy，
+    /// 是纯装饰动画，不读取真实音频采样。绘制的线色用 EnsureWirePens 缓存，Dispose 中统一释放。
     /// </summary>
-    private void PaintStage(Graphics g, RectangleF rect, int lines, int stageH)
+    private void PaintConnectionCapsule(Graphics g, RectangleF rect)
     {
-        var sc = StageFor(_status.State);
-        using var path = UiPaint.Round(rect, 24f);
-        using (var bg = new LinearGradientBrush(new RectangleF(rect.X - 1f, rect.Y - 1f, rect.Width + 2f, rect.Height + 2f), sc.Bg1, sc.Bg2, 9f))
-            g.FillPath(bg, path);
+        var pal = CapsuleFor(_status.State);
+        using var capsule = UiPaint.Round(rect, rect.Height / 2f);
+        using (var bg = new LinearGradientBrush(new RectangleF(rect.X - 1f, rect.Y - 1f, rect.Width + 2f, rect.Height + 2f), pal.Bg1, pal.Bg2, 0f))
+            g.FillPath(bg, capsule);
 
-        // 装饰圆环必须临时裁剪在舞台圆角内，画完恢复 Graphics 的裁剪/变换状态，避免污染后续徽章、文字或卡片。
+        // 柔光只画在胶囊内部：左侧偏青、右侧偏暖，clip 在路径内，不弄脏外面的 Paper 背景。
         var saved = g.Save();
-        g.SetClip(path, CombineMode.Intersect);
-        float cy = rect.Y + 104f;
-        using (var orbit = new Pen(Color.FromArgb(46, 255, 255, 255), 1.15f))
-        {
-            g.DrawEllipse(orbit, rect.X + 70f, cy - 89f, rect.Width - 140f, 178f);
-            g.DrawEllipse(orbit, rect.X + 145f, cy - 107f, rect.Width - 290f, 214f);
-            g.DrawEllipse(orbit, rect.X + 8f, cy - 68f, rect.Width - 16f, 136f);
-        }
-        // 49根柱横跨舞台左右各留35；t 从0到1，基础圆头笔宽4.6见 EnsureBarPens；柱高 = 4.8 + 赋形后的波幅*能量。
-        // 三层不同频率/速度的正弦叠加 + 两端渐弱包络，决定波形的流动外观；它不使用音频采样，不应当成真实波形数据。
-        const int bars = 49;
-        EnsureBarPens(sc);
-        float left = rect.X + 35f, right = rect.Right - 35f, span = right - left;
-        float maxHeight = (stageH >= 200 ? 104f : 88f) * _flowEnergy;
-        for (int i = 0; i < bars; i++)
-        {
-            float t = i / (float)(bars - 1);
-            double wave = 0.5 + 0.27 * Math.Sin(i * .93 - _flowPhase * 2.05) + .16 * Math.Sin(i * .41 + _flowPhase * 1.13) + .09 * Math.Sin(i * 1.77 + _flowPhase * .53);
-            wave = Math.Max(.055, wave);
-            double env = .38 + .62 * Math.Pow(Math.Sin(Math.PI * Math.Clamp(t * .94 + .03, 0.0, 1.0)), .62);
-            float barH = 4.8f + (float)(wave * env) * maxHeight;
-            float bx = left + t * span;
-            float half = Math.Max(0f, barH - 4.6f) / 2f;
-            g.DrawLine(_barPens[i], bx, cy - half, bx, cy + half);
-        }
+        g.SetClip(capsule, CombineMode.Intersect);
+        using (var leftGlow = new SolidBrush(Color.FromArgb(52, pal.Glow))) g.FillEllipse(leftGlow, rect.X - 38f, rect.Y - 72f, rect.Width * .60f, rect.Height + 144f);
+        using (var rightGlow = new SolidBrush(Color.FromArgb(56, 255, 246, 224))) g.FillEllipse(rightGlow, rect.X + rect.Width * .50f, rect.Y - 60f, rect.Width * .56f, rect.Height + 120f);
         g.Restore(saved);
+        using (var edge = new Pen(Color.FromArgb(180, pal.Edge), 1.2f))
+        using (var edgePath = UiPaint.Round(new RectangleF(rect.X + .6f, rect.Y + .6f, rect.Width - 1.2f, rect.Height - 1.2f), (rect.Height - 1.2f) / 2f))
+            g.DrawPath(edge, edgePath);
 
-        // 状态徽章贴舞台左上(20,16)，宽度按 _stageLabel 实测+38；白底透明、颜色取 _chipDot/_chipFg，与小胶囊共享状态主题。
-        // 右下角小标距舞台底34并右对齐，用对应舞台 Bar1 的220/255透明色。
-        using var badgeText = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap };
-        var measured = g.MeasureString(_stageLabel, _fBadge, 1000, badgeText);
-        var badgeRect = new RectangleF(rect.X + 20f, rect.Y + 16f, (float)Math.Ceiling(measured.Width) + 38f, 28f);
-        using (var bp = UiPaint.Round(badgeRect, 14f))
-        using (var bb = new SolidBrush(Color.FromArgb(184, 255, 255, 255))) g.FillPath(bb, bp);
-        using (var dot = new SolidBrush(_chipDot)) g.FillEllipse(dot, badgeRect.X + 14f, badgeRect.Y + 10f, 6.5f, 6.5f);
-        DrawTextCentered(g, _stageLabel, _fBadge, _chipFg, new RectangleF(badgeRect.X + 26f, badgeRect.Y, badgeRect.Width - 34f, 28f), StringAlignment.Near);
-        DrawTextAligned(g, _stageCaption, _fStageCaption, Color.FromArgb(220, sc.Bar1), new RectangleF(rect.X + 20f, rect.Bottom - 34f, rect.Width - 41f, 20f), StringAlignment.Far);
+        float cy = rect.Y + rect.Height / 2f;
+        float phoneX = rect.X + rect.Width * .155f;
+        float laptopX = rect.Right - rect.Width * .155f;
+        float startX = phoneX + 19.5f;
+        float endX = laptopX - 28f;
+        var wireColor = Color.FromArgb(255, 25, 83, 81);
+
+        // 一条细直线始终留在中间作基准；接通后三股低幅波浪贴着它向前传递，而不是大幅上下散开。
+        float wave = Math.Clamp(_wireWave, 0f, 1f);
+        float expand = wave * wave * (3f - 2f * wave);
+        float baseAlpha = 190f - 78f * expand;
+        using (var basePen = new Pen(Color.FromArgb((int)baseAlpha, _chipDot), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            g.DrawLine(basePen, startX, cy, endX, cy);
+        if (expand > .002f)
+        {
+            EnsureWirePens(_chipDot);
+            float[] lane = { -1.1f, 0f, 1.1f };
+            float[] phase = { 0f, .8f, 1.6f };
+            float amplitude = 3.8f * (.55f + .45f * _flowEnergy) * expand;
+            float laneGap = 2.3f;
+            float span = endX - startX;
+            const int samples = 33;
+            for (int i = 0; i < _wirePens.Length; i++)
+            {
+                var points = new PointF[samples];
+                for (int s = 0; s < samples; s++)
+                {
+                    float t = s / (float)(samples - 1);
+                    float envelope = (float)Math.Pow(Math.Sin(Math.PI * t), .85);
+                    float ripple = (float)Math.Sin(t * Math.PI * 4.4f - _flowPhase * 1.9f + phase[i]);
+                    float y = cy + envelope * (ripple * amplitude + lane[i] * laneGap * expand);
+                    points[s] = new PointF(startX + span * t, y);
+                }
+                using var wirePath = new GraphicsPath();
+                wirePath.AddCurve(points, .5f);
+                g.DrawPath(_wirePens[i], wirePath);
+            }
+        }
+
+        // 左侧手机：圆角机身、内屏柔和色块、顶部听筒短线、底部一条小横线；全为矢量轮廓，不依赖图片资源。
+        var phone = new RectangleF(phoneX - 16f, cy - 25f, 32f, 50f);
+        using var phonePath = UiPaint.Round(phone, 9f);
+        using (var phoneFill = new SolidBrush(Color.FromArgb(224, 255, 252, 243))) g.FillPath(phoneFill, phonePath);
+        using (var iconPen = new Pen(wireColor, 3.05f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            g.DrawPath(iconPen, phonePath);
+        using (var screen = UiPaint.Round(new RectangleF(phoneX - 10.5f, cy - 18f, 21f, 30f), 4f))
+        using (var screenBrush = new SolidBrush(Color.FromArgb(58, pal.Glow))) g.FillPath(screenBrush, screen);
+        using (var detail = new Pen(wireColor, 2.25f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            g.DrawLine(detail, phoneX - 3.5f, phone.Y + 4.8f, phoneX + 3.5f, phone.Y + 4.8f);
+            g.DrawLine(detail, phoneX - 3.5f, phone.Bottom - 4.8f, phoneX + 3.5f, phone.Bottom - 4.8f);
+        }
+
+        // 右侧笔记本电脑：圆角屏幕、内层淡色玻璃、下方一条圆头底座线；屏幕左边框恰是直线/波浪的汇聚终点。
+        var screenRect = new RectangleF(laptopX - 25f, cy - 30f, 50f, 35f);
+        using var lid = UiPaint.Round(screenRect, 6.5f);
+        using (var lidFill = new SolidBrush(Color.FromArgb(224, 255, 252, 243))) g.FillPath(lidFill, lid);
+        using (var laptopPen = new Pen(wireColor, 3.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+        {
+            g.DrawPath(laptopPen, lid);
+            g.DrawLine(laptopPen, laptopX - 32f, cy + 11f, laptopX + 32f, cy + 11f);
+        }
+        using (var glass = UiPaint.Round(new RectangleF(laptopX - 19.5f, cy - 24.5f, 39f, 24f), 3f))
+        using (var glassBrush = new SolidBrush(Color.FromArgb(48, pal.Glow))) g.FillPath(glassBrush, glass);
+        using (var baseDetail = new Pen(wireColor, 2.15f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            g.DrawLine(baseDetail, laptopX - 8f, cy + 11f, laptopX + 8f, cy + 11f);
     }
 
     /// <summary>
-    /// 缓存49支圆头 Pen（实际是逐柱画短线的笔宽4.6），只在状态配色变化时销毁重建，避免每55ms分配49个GDI对象。
-    /// 0→62%由 Bar1 渐混到 Bar2，62%→100%由 Bar2 混合到 Bar3；拥有权归窗口，Dispose 时必须全部释放。
+    /// 缓存绕直线的三条同色圆头波浪画笔；只在状态颜色变化时释放重建，避免55ms一帧反复分配 GDI Pen。
+    /// 颜色统一复用右上状态胶囊的圆点色，窗口 Dispose 负责最终释放。
     /// </summary>
-    private void EnsureBarPens(StageColors sc)
+    private void EnsureWirePens(Color color)
     {
-        if (_barState.HasValue && _barState.Value.Equals(sc) && _barPens.Length == 49) return;
-        foreach (var p in _barPens) p.Dispose();
-        _barPens = new Pen[49];
-        for (int i = 0; i < 49; i++)
-        {
-            float t = i / 48f;
-            Color bc = t < .62f ? UiPaint.Mix(sc.Bar1, sc.Bar2, t / .62f) : UiPaint.Mix(sc.Bar2, sc.Bar3, (t - .62f) / .38f);
-            _barPens[i] = new Pen(bc, 4.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        }
-        _barState = sc;
+        if (_wirePens.Length == 3 && _wireColor == color) return;
+        foreach (var p in _wirePens) p.Dispose();
+        _wirePens = new Pen[3];
+        for (int i = 0; i < 3; i++)
+            _wirePens[i] = new Pen(color, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        _wireColor = color;
     }
 
     /// <summary>
     /// 舞台下方两张信息卡和页脚。左卡为实时电平（宽=主区-右卡294-间距18，高139），右卡固定294×139：
     /// 左卡显示 _levelText、dBFS 数值（-60以下/无信号为横线）与24段电量条；亮段按 _meterLevel 阈值点亮并渐变绿。
-    /// 右卡显示“最后去哪里”：圆角扬声器图标、输出/等待标题、三行以内说明。页脚固定距窗口底32，左为隐私锁/文字、右为口号。
+    /// 右卡显示“最后去哪里”：圆角扬声器图标、输出/等待标题、三行以内说明。页脚固定距窗口底32，隐私锁与说明整体靠主区右下角对齐。
     /// 所有子块坐标在这里硬编码为逻辑像素；更换卡片尺寸时，左卡内文字/24段与右卡图标/文字都需重排。
     /// </summary>
     private void PaintCards(Graphics g, float x, float y, float mainW, float h)
@@ -1489,14 +1545,16 @@ public sealed class MainWindow : Form
             g.DrawString(_outputCaption, _fOutputCaption, cfb, new RectangleF(rx + 79f, y + 82f, rightW - 94f, 52f), sf);
 
         float footerY = h - 32f;
+        const string footerText = "只在本机处理 · 不录音、不上传";
+        float footerTextW = g.MeasureString(footerText, _fFooter, 1000, StringFormat.GenericTypographic).Width;
+        float footerX = x + mainW - 19f - footerTextW;
         using (var lockPen = new Pen(Color.FromArgb(104, 139, 131), 1.45f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
-            using var lockBody = UiPaint.Round(new RectangleF(x + 1f, footerY + 6.5f, 10f, 8f), 2.1f);
+            using var lockBody = UiPaint.Round(new RectangleF(footerX + 1f, footerY + 6.5f, 10f, 8f), 2.1f);
             g.FillPath(lockPen.Brush, lockBody);
-            g.DrawArc(lockPen, x + 2.6f, footerY + 1.7f, 6.8f, 10f, 185, 170);
+            g.DrawArc(lockPen, footerX + 2.6f, footerY + 1.7f, 6.8f, 10f, 185, 170);
         }
-        DrawText(g, "只在本机处理 · 不录音、不上传", _fFooter, Color.FromArgb(104, 139, 131), x + 19f, footerY + 1f);
-        DrawTextAligned(g, "licinm，为听清而来", _fTagline, Color.FromArgb(143, 161, 154), new RectangleF(x, footerY + 2f, mainW, 18f), StringAlignment.Far);
+        DrawText(g, footerText, _fFooter, Color.FromArgb(104, 139, 131), footerX + 19f, footerY + 1f);
     }
 
     /// <summary>
@@ -1542,21 +1600,8 @@ public sealed class MainWindow : Form
         g.DrawString(text, font, b, rect, sf);
     }
 
-    /// <summary>逐字符绘制并额外加 spacing 逻辑像素字距，仅用于侧栏“LICINM”品牌副标；返回后不保留任何 GDI 资源。</summary>
-    private static void DrawSpaced(Graphics g, string text, Font font, Color color, float x, float y, float spacing)
-    {
-        using var b = new SolidBrush(color);
-        using var sf = StringFormat.GenericTypographic;
-        foreach (char ch in text)
-        {
-            string c = ch.ToString();
-            g.DrawString(c, font, b, x, y, sf);
-            x += g.MeasureString(c, font, 100, sf).Width + spacing;
-        }
-    }
-
     /// <summary>
-    /// 窗口生命周期结束时的资源清单：停并释放动画计时器、释放复用波形笔、注销服务/更新器事件，再释放全部持有的字体
+    /// 窗口生命周期结束时的资源清单：停并释放动画计时器、释放三条复用波浪笔、注销服务/更新器事件，再释放全部持有的字体
     /// （包括 UpdateOutputCard 动态重建的 _fOutputTitle）。真实子控件由 WinForms Controls 正常释放；窗口不拥有 _service/_updater。
     /// 后续重设计新增 Bitmap、Brush、Path 缓存时也应加到这里，避免改图标或换肤后泄漏 GDI 句柄。
     /// </summary>
@@ -1566,11 +1611,11 @@ public sealed class MainWindow : Form
         {
             _animTimer.Stop();
             _animTimer.Dispose();
-            foreach (var p in _barPens) { try { p.Dispose(); } catch { } }
+            foreach (var p in _wirePens) { try { p.Dispose(); } catch { } }
             _service.DevicesChanged -= OnDevicesChanged;
             _service.StatusChanged -= OnStatusChanged;
             _updater.StatusChanged -= OnUpdateStatusChanged;
-            Font[] fonts = { _fBrand, _fBrandSub, _fSlogan, _fRailLabel, _fRailHint, _fHeadline, _fDetail, _fEyebrow, _fChip, _fBadge, _fStageCaption, _fCardCaption, _fLevel, _fDb, _fUnit, _fOutputCaption, _fFooter, _fUpdateText, _fTagline, _fOutputTitle };
+            Font[] fonts = { _fBrand, _fSlogan, _fRailLabel, _fRailHint, _fHeadline, _fDetail, _fEyebrow, _fChip, _fCardCaption, _fLevel, _fDb, _fUnit, _fOutputCaption, _fFooter, _fUpdateText, _fTagline, _fOutputTitle };
             foreach (var f in fonts) { try { f.Dispose(); } catch { } }
         }
         base.Dispose(disposing);

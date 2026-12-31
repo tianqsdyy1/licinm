@@ -25,7 +25,7 @@ internal static class UpdateInstaller
             string? target = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(target) || !File.Exists(target) || !Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                error = "当前不是以单文件 licinm.exe 运行，无法自动替换。";
+                error = "当前不是以单文件 Lisrain.exe 运行，无法自动替换。";
                 return false;
             }
             if (!File.Exists(downloadedExe)) { error = "下载的更新文件不存在。"; return false; }

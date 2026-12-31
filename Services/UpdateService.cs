@@ -26,7 +26,7 @@ public sealed record UpdateStatus(UpdatePhase Phase, string Message, int Progres
 public sealed class UpdateService : IDisposable
 {
     public const string Repository = "tianqsdyy1/licinm";
-    public const string ReleaseAssetName = "licinm.exe";
+    public const string ReleaseAssetName = "Lisrain.exe";
     private const string ReleasesApi = "https://api.github.com/repos/" + Repository + "/releases/latest";
     private const int CheckIntervalHours = 24;
     private const long MaxDownloadBytes = 300L * 1024 * 1024;

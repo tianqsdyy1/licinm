@@ -39,7 +39,7 @@ internal static class UiPaint
 }
 
 /// <summary>
-/// licinm 软件内的通用自绘按钮。它继承 WinForms 的 <see cref="Button"/>，点击、键盘回车、Tab 焦点和
+/// Lisrain 软件内的通用自绘按钮。它继承 WinForms 的 <see cref="Button"/>，点击、键盘回车、Tab 焦点和
 /// 无障碍树仍由系统控件提供；外观则完全由本类用 GDI+ 绘制，不跟随系统默认按钮主题。
 /// 主要操作按钮、侧栏文字按钮、标题栏窗口按钮和更新按钮都是它，具体配色由
 /// MainWindow.ConfigureActionButton / ConfigureRailButton / ConfigureWindowButton / ConfigureUpdateButton 设置。

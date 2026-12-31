@@ -17,6 +17,8 @@ internal static class Uninstaller
     private const string HelperSwitch = "--apply-uninstall";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "licinm";
+    private const string ExecutableName = "Lisrain.exe";
+    private const string HelperFolderPrefix = "lisrain-uninstall-";
 
     /// <summary>父进程退出前调用。复制并校验助手成功后返回 true；此后应立刻执行正常的退出流程。</summary>
     public static bool TryLaunch(out string error)
@@ -27,25 +29,25 @@ internal static class Uninstaller
         {
             if (RuntimePermissions.IsLowIntegrity)
             {
-                error = "licinm 正在受限权限下运行，无法清理开机启动项。请退出后以普通权限运行 licinm.exe 再卸载，或按 README 的卸载步骤手动删除。";
+                error = "Lisrain 正在受限权限下运行，无法清理开机启动项。请退出后以普通权限运行 Lisrain.exe 再卸载，或按 README 的卸载步骤手动删除。";
                 return false;
             }
             string? raw = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(raw) || !string.IsNullOrEmpty(typeof(Uninstaller).Assembly.Location))
             {
-                error = "当前不是以单文件 licinm.exe 运行，无法使用自动卸载。";
+                error = "当前不是以单文件 Lisrain.exe 运行，无法使用自动卸载。";
                 return false;
             }
             string target = Path.GetFullPath(raw);
-            if (!Path.GetFileName(target).Equals("licinm.exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+            if (!Path.GetFileName(target).Equals(ExecutableName, StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
             {
-                error = "只支持卸载单独运行的 licinm.exe，当前可执行文件路径不受支持：" + target;
+                error = "只支持卸载单独运行的 Lisrain.exe，当前可执行文件路径不受支持：" + target;
                 return false;
             }
 
-            helperFolder = Path.Combine(Path.GetTempPath(), "licinm-uninstall-" + Guid.NewGuid().ToString("N"));
+            helperFolder = Path.Combine(Path.GetTempPath(), HelperFolderPrefix + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(helperFolder);
-            string helper = Path.Combine(helperFolder, "licinm.exe");
+            string helper = Path.Combine(helperFolder, ExecutableName);
             File.Copy(target, helper, false);
             string sourceHash = HashFile(target), helperHash = HashFile(helper);
             if (!string.Equals(sourceHash, helperHash, StringComparison.Ordinal))
@@ -94,19 +96,19 @@ internal static class Uninstaller
             string? helperFolder = Path.GetDirectoryName(helperPath);
             string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (string.IsNullOrWhiteSpace(helperFolder) || !helperFolder.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)
-                || !Path.GetFileName(helperFolder).StartsWith("licinm-uninstall-", StringComparison.OrdinalIgnoreCase)
-                || !Path.GetFileName(helperPath).Equals("licinm.exe", StringComparison.OrdinalIgnoreCase))
+                || !Path.GetFileName(helperFolder).StartsWith(HelperFolderPrefix, StringComparison.OrdinalIgnoreCase)
+                || !Path.GetFileName(helperPath).Equals(ExecutableName, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("卸载助手不在允许的临时位置，已中止。");
 
             string target = Path.GetFullPath(args[1]);
-            if (!Path.GetFileName(target).Equals("licinm.exe", StringComparison.OrdinalIgnoreCase)
+            if (!Path.GetFileName(target).Equals(ExecutableName, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(target, helperPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("卸载目标不是可移除的 licinm.exe，已中止。");
+                throw new InvalidOperationException("卸载目标不是可移除的 Lisrain.exe，已中止。");
             safeHelperFolder = helperFolder;
             var errors = Uninstall(target, oldPid);
             if (errors.Count > 0)
             {
-                ShowReport("licinm 没有全部卸载干净：\n\n" + string.Join("\n", errors));
+                ShowReport("Lisrain 没有全部卸载干净：\n\n" + string.Join("\n", errors));
                 return 3;
             }
             return 0;
@@ -230,7 +232,7 @@ internal static class Uninstaller
     {
         try
         {
-            string extractFolder = Path.Combine(Path.GetTempPath(), ".net", "licinm");
+            string extractFolder = Path.Combine(Path.GetTempPath(), ".net", "Lisrain");
             string command = $"ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"{helperFolder}\" & rmdir /s /q \"{extractFolder}\"";
             var start = new ProcessStartInfo("cmd.exe")
             {
@@ -247,7 +249,7 @@ internal static class Uninstaller
 
     private static void ShowReport(string message)
     {
-        try { MessageBox.Show(message, "licinm 卸载", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        try { MessageBox.Show(message, "Lisrain 卸载", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         catch { }
     }
 }
