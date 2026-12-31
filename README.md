@@ -8,8 +8,8 @@ Lisrain 是一个免费开源的 Windows 小工具：不替代蓝牙配对，也
 
 ## 下载
 
-- [下载 Lisrain.exe](https://github.com/tianqsdyy1/licinm/releases/latest/download/Lisrain.exe)
-- [查看发布页](https://github.com/tianqsdyy1/licinm/releases/latest)
+- [下载 Lisrain.exe](https://github.com/tianqsdyy1/Lisrain/releases/latest/download/Lisrain.exe)
+- [查看发布页](https://github.com/tianqsdyy1/Lisrain/releases/latest)
 
 适用于 Windows 10（2004 及以上）和 Windows 11，64 位。单个 EXE，无需安装，也无需管理员权限。
 

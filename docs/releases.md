@@ -1,6 +1,6 @@
 # 在线更新与发布说明
 
-Lisrain 2.0.0 的更新渠道读取公开仓库 `tianqsdyy1/licinm` 的最新正式 Release：`GET https://api.github.com/repos/tianqsdyy1/licinm/releases/latest`。查询、下载与安装逻辑分别在 [Services/UpdateService.cs](../Services/UpdateService.cs) 和 [Services/UpdateInstaller.cs](../Services/UpdateInstaller.cs)；界面入口在 [MainWindow.cs](../MainWindow.cs) 和 [App.xaml.cs](../App.xaml.cs)。
+Lisrain 2.0.0 的更新渠道读取公开仓库 `tianqsdyy1/Lisrain` 的最新正式 Release：`GET https://api.github.com/repos/tianqsdyy1/Lisrain/releases/latest`。查询、下载与安装逻辑分别在 [Services/UpdateService.cs](../Services/UpdateService.cs) 和 [Services/UpdateInstaller.cs](../Services/UpdateInstaller.cs)；界面入口在 [MainWindow.cs](../MainWindow.cs) 和 [App.xaml.cs](../App.xaml.cs)。
 
 ## 先决条件
 
@@ -28,7 +28,7 @@ Get-Item .\publish\Lisrain.exe | Select-Object Length, @{n='Version';e={$_.Versi
 
 # 3) 发布正式版，只上传单文件。
 gh release create v2.0.0 .\publish\Lisrain.exe `
-  --repo tianqsdyy1/licinm --title "Lisrain v2.0.0" --notes "更新说明…" --latest
+  --repo tianqsdyy1/Lisrain --title "Lisrain v2.0.0" --notes "更新说明…" --latest
 ```
 
 GitHub 网页手工发布也可：为目标版本新建 tag、选正式版（不要勾选 prerelease，不要保留为草稿），上传 `Lisrain.exe`；也可以用 GitHub REST API 先建草稿、上传资产、核对摘要后再发布。不要只上传 ZIP 或给 EXE 改别的名字，否则更新器会报告没有有效的更新包。
@@ -44,6 +44,6 @@ GitHub 网页手工发布也可：为目标版本新建 tag、选正式版（不
 
 ## 发布检查
 
-- 公开仓库后，用未登录的请求访问 `https://api.github.com/repos/tianqsdyy1/licinm/releases/latest` 和 `Lisrain.exe` 资产链接，应返回正常 JSON 与 HTTP 200。
+- 公开仓库后，用未登录的请求访问 `https://api.github.com/repos/tianqsdyy1/Lisrain/releases/latest` 和 `Lisrain.exe` 资产链接，应返回正常 JSON 与 HTTP 200。
 - 用隔离的可写副本测试在线更新：应用更新关闭时只提示、不下载；手动更新能校验、替换并保留偏好；原本隐藏时更新后仍隐藏。
 - 只公开清理过个人隐私的仓库内容；确认没有本机路径、真实设备名、日志、Cookie、令牌或构建产物。构建输出 `bin/`、`obj/`、`dist/` 和发布目录不应进入版本库。
